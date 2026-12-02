@@ -17,6 +17,7 @@ import { emitirCartaAoSolicitante } from "@/acoes/documentos";
 import { Botao } from "@/components/ui/botao";
 import { BotaoDeAcao } from "@/components/ui/botao-de-acao";
 import { Etiqueta } from "@/components/ui/etiqueta";
+import { podeCancelarAto } from "@/lib/autorizacao";
 import { formatarData } from "@/lib/formato";
 import { sessaoAntesDaDataMarcada } from "@/lib/prazos";
 import { FormularioDaSessao, FormularioDoTermo } from "./formularios-da-sessao";
@@ -350,7 +351,7 @@ export function SecaoDeFluxo({
       )}
 
       {/* ---------------------------------------------- encerramento administrativo */}
-      {!encerrado && ato.status !== StatusAto.SESSAO_REALIZADA && (
+      {!encerrado && podeCancelarAto(ato.status) && (
         <details className="rounded-lg border border-carvao-100 bg-white p-4">
           <summary className="cursor-pointer text-xs font-medium text-carvao-500">
             Encerrar o cadastro administrativamente

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { Papel, PapelNoAto, StatusAto } from "@prisma/client";
-import { ESTADOS_LIBERADOS, montarFiltroDeAtos } from "@/lib/autorizacao";
+import { ESTADOS_LIBERADOS, montarFiltroDeAtos, podeCancelarAto } from "@/lib/autorizacao";
 import { SemPermissao } from "@/lib/erros";
 
 const EQUIPE = [Papel.ADMIN, Papel.OPERADOR] as const;
@@ -68,5 +68,33 @@ describe("filtro de atos visíveis", () => {
       expect(ESTADOS_LIBERADOS).not.toContain(status);
     }
     expect(ESTADOS_LIBERADOS).toContain(StatusAto.SESSAO_REALIZADA);
+  });
+});
+
+describe("cancelamento do procedimento", () => {
+  it("permite cancelar até a validação da documentação", () => {
+    for (const status of [
+      StatusAto.RASCUNHO,
+      StatusAto.AGUARDANDO_DOCUMENTACAO,
+      StatusAto.DOCUMENTACAO_EM_ANALISE,
+      StatusAto.DATA_CONFIRMADA,
+    ]) {
+      expect(podeCancelarAto(status)).toBe(true);
+    }
+  });
+
+  it("não permite cancelar depois da Carta-Convite ao Interessado Convidado", () => {
+    for (const status of [
+      StatusAto.CONVIDADO_CONVOCADO,
+      StatusAto.SESSAO_REALIZADA,
+      StatusAto.COMPOSICAO_INTEGRAL,
+      StatusAto.COMPOSICAO_PARCIAL,
+      StatusAto.REDESIGNADA,
+      StatusAto.ENCERRADO_SEM_COMPOSICAO,
+      StatusAto.SESSAO_PREJUDICADA,
+      StatusAto.CANCELADO,
+    ]) {
+      expect(podeCancelarAto(status)).toBe(false);
+    }
   });
 });

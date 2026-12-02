@@ -33,6 +33,23 @@ export const ESTADOS_FINAIS: StatusAto[] = [
 ];
 
 /**
+ * Estados em que o encerramento administrativo ainda é permitido: do cadastro
+ * até a validação da documentação. Expedida a Carta-Convite ao Interessado
+ * Convidado (CONVIDADO_CONVOCADO em diante) o procedimento não pode mais ser
+ * cancelado — a outra parte já foi convocada.
+ */
+export const ESTADOS_CANCELAVEIS: StatusAto[] = [
+  StatusAto.RASCUNHO,
+  StatusAto.AGUARDANDO_DOCUMENTACAO,
+  StatusAto.DOCUMENTACAO_EM_ANALISE,
+  StatusAto.DATA_CONFIRMADA,
+];
+
+export function podeCancelarAto(status: StatusAto): boolean {
+  return ESTADOS_CANCELAVEIS.includes(status);
+}
+
+/**
  * Papéis no ato que dão acesso externo, por perfil de usuário.
  *
  * O vínculo tem que ser explícito e do papel certo: docs/10 diz que o

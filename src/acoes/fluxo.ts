@@ -18,6 +18,7 @@ import { db } from "@/lib/db";
 import { emitirDocumento } from "@/lib/emissao";
 import { cancelarNoProvedor, NOME_DO_PROVEDOR } from "@/lib/provedor-de-assinatura";
 import { fromZonedTime } from "date-fns-tz";
+import { podeCancelarAto } from "@/lib/autorizacao";
 import { ErroDeNegocio, FluxoInvalido } from "@/lib/erros";
 import { DESFECHOS_COM_ACORDO } from "@/lib/desfechos";
 import { cancelarReuniao, remarcarReuniao, videoconferenciaAtiva } from "@/lib/zoom";
@@ -911,8 +912,10 @@ export async function cancelarAto(entrada: FormData): Promise<void> {
     select: { status: true, idReuniao: true },
   });
   if (!ato) throw new ErroDeNegocio("Procedimento não encontrado.");
-  if (ato.status === StatusAto.SESSAO_REALIZADA || ato.status === StatusAto.CANCELADO) {
-    throw new FluxoInvalido("Este procedimento não pode mais ser encerrado administrativamente.");
+  if (!podeCancelarAto(ato.status)) {
+    throw new FluxoInvalido(
+      "Este procedimento não pode mais ser cancelado: a Carta-Convite ao Interessado Convidado já foi expedida."
+    );
   }
 
   await db.$transaction(async (tx) => {
