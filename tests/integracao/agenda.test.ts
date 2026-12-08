@@ -1,6 +1,7 @@
 /**
  * Agenda de sessões contra o banco — pedido do cliente em 25/09: só dia útil,
- * 09:00 às 17:00 sem o almoço, 10 minutos por sessão (20 até 19/11/2026), nunca duas ao mesmo tempo.
+ * 09:00 às 17:00 sem o almoço, de 10 em 10 minutos (20 até 19/11/2026). Desde
+ * 08/12/2026, duas salas (um conciliador em cada) e sem teto diário.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Papel, ModalidadeSessao, SubPapelOperador, TipoPessoa } from "@prisma/client";
@@ -192,7 +193,16 @@ describe("confirmação da data: é aqui que a agenda entra", () => {
     expect(depois.dataReservada!.getTime()).toBe(sp("2026-10-06T10:00").getTime());
   });
 
-  it("horário ocupado por sessão confirmada: vai para a próxima vaga livre e registra o motivo", async () => {
+  it("uma sessão confirmada no horário: a outra sala está livre, a data não muda", async () => {
+    await atoMarcadoPara("2026-10-06T10:00");
+    const ato = await atoProntoParaConfirmar("2026-10-06T10:00");
+    const depois = await confirmar(ato.id);
+
+    expect(depois.dataConfirmada!.getTime()).toBe(sp("2026-10-06T10:00").getTime());
+  });
+
+  it("as duas salas ocupadas no horário: vai para a próxima vaga livre e registra o motivo", async () => {
+    await atoMarcadoPara("2026-10-06T10:00");
     await atoMarcadoPara("2026-10-06T10:00");
     const ato = await atoProntoParaConfirmar("2026-10-06T10:00");
     const depois = await confirmar(ato.id);
@@ -218,13 +228,20 @@ describe("confirmação da data: é aqui que a agenda entra", () => {
     expect(diaLocalDe(depois.dataConfirmada!)).not.toBe("2026-10-06");
   });
 
-  it("duas confirmações para o mesmo horário não ficam no mesmo instante", async () => {
-    const a = await atoProntoParaConfirmar("2026-10-06T10:00");
-    const b = await atoProntoParaConfirmar("2026-10-06T10:00");
-    const depoisA = await confirmar(a.id);
-    const depoisB = await confirmar(b.id);
+  it("três confirmações para o mesmo horário: duas ficam nele, uma em cada sala, e a terceira anda", async () => {
+    const atos = [
+      await atoProntoParaConfirmar("2026-10-06T10:00"),
+      await atoProntoParaConfirmar("2026-10-06T10:00"),
+      await atoProntoParaConfirmar("2026-10-06T10:00"),
+    ];
+    const horas: number[] = [];
+    for (const ato of atos) horas.push((await confirmar(ato.id)).dataConfirmada!.getTime());
 
-    expect(depoisA.dataConfirmada!.getTime()).not.toBe(depoisB.dataConfirmada!.getTime());
+    expect(horas).toEqual([
+      sp("2026-10-06T10:00").getTime(),
+      sp("2026-10-06T10:00").getTime(),
+      sp("2026-10-06T10:10").getTime(),
+    ]);
   });
 });
 
@@ -263,13 +280,26 @@ describe("alterar a agenda", () => {
     expect((await db.ato.findUniqueOrThrow({ where: { id } })).dataReservada!.getTime()).toBe(antes);
   });
 
-  it("recusa horário ocupado por outro procedimento e sugere a próxima vaga", async () => {
+  it("aceita a segunda sessão no mesmo horário: outra sala, outro conciliador", async () => {
+    await atoMarcadoPara("2026-10-06T14:00");
+    const id = await novoAto();
+    expect((await alterar(id, "2026-10-06T14:00")).erro).toBeUndefined();
+  });
+
+  it("recusa o horário com as duas salas ocupadas e sugere a próxima vaga", async () => {
+    await atoMarcadoPara("2026-10-06T14:00");
     await atoMarcadoPara("2026-10-06T14:00");
     const id = await novoAto();
 
-    // 14:05 encosta na sessão das 14:00, que ocupa até 14:10
+    const resposta = await alterar(id, "2026-10-06T14:00");
+    expect(resposta.erro).toMatch(/Já existe sessão neste horário nas 2 salas/);
+    expect(resposta.erro).toMatch(/Próxima vaga livre: 06\/10\/2026 às 14:10/);
+  });
+
+  it("recusa horário fora da grade de 10 em 10 minutos", async () => {
+    const id = await novoAto();
     const resposta = await alterar(id, "2026-10-06T14:05");
-    expect(resposta.erro).toMatch(/Já existe sessão neste horário/);
+    expect(resposta.erro).toMatch(/fora da grade: as sessões começam de 10 em 10 minutos/);
     expect(resposta.erro).toMatch(/Próxima vaga livre: 06\/10\/2026 às 14:10/);
   });
 
@@ -280,13 +310,14 @@ describe("alterar a agenda", () => {
   });
 
   it("procedimento cancelado não ocupa mais a vaga", async () => {
+    await atoMarcadoPara("2026-10-06T15:00");
     const ocupado = await atoMarcadoPara("2026-10-06T15:00");
     await db.ato.update({ where: { id: ocupado.id }, data: { status: "CANCELADO" } });
     const id = await novoAto();
     expect((await alterar(id, "2026-10-06T15:00")).erro).toBeUndefined();
   });
 
-  it("recusa a 16ª sessão do dia, mesmo com horário livre (limite de 15 por dia)", async () => {
+  it("sem limite por dia: aceita a 16ª sessão do dia (o teto de 15 caiu em 08/12/2026)", async () => {
     let minuto = 9 * 60;
     for (let i = 0; i < 15; i++) {
       if (minuto >= 12 * 60 && minuto < 13 * 60) minuto = 13 * 60;
@@ -297,8 +328,7 @@ describe("alterar a agenda", () => {
     }
 
     const id = await novoAto();
-    const resposta = await alterar(id, "2026-10-06T16:40"); // horário em si está livre
-    expect(resposta.erro).toMatch(/Este dia já tem 15 sessões marcadas — o máximo é 15 por dia/);
+    expect((await alterar(id, "2026-10-06T16:40")).erro).toBeUndefined();
   });
 
   it("o próprio horário do procedimento não conta como conflito", async () => {

@@ -22,6 +22,7 @@ export function AgendaDoProcedimento({
   dataDaSessao,
   confirmada,
   regras,
+  passoEmMinutos,
 }: {
   atoId: string;
   modalidade: ModalidadeSessao;
@@ -31,6 +32,8 @@ export function AgendaDoProcedimento({
   confirmada: boolean;
   /** As regras da agenda, numa frase, mostradas ao lado do campo de data. */
   regras?: string;
+  /** Grade da agenda (10 em 10 minutos): o seletor de hora anda de quanto em quanto. */
+  passoEmMinutos?: number;
 }) {
   const [editando, setEditando] = useState(false);
   const [estado, acao, pendente] = useActionState<EstadoDeFormulario, FormData>(
@@ -68,6 +71,7 @@ export function AgendaDoProcedimento({
         rotulo="Data e hora da sessão"
         name="dataDaSessao"
         type="datetime-local"
+        step={passoEmMinutos ? passoEmMinutos * 60 : undefined}
         defaultValue={dataDaSessao}
         required
       />

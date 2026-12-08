@@ -316,13 +316,14 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
                     localPresencial={ato.localPresencial}
                     dataDaSessao={paraCampoDeDataHora(ato.dataConfirmada ?? ato.dataReservada)}
                     confirmada={ato.dataConfirmada !== null}
+                    passoEmMinutos={config.duracaoSessaoMinutos}
                     regras={resumoDasRegras({
                       inicio: config.agendaInicio,
                       fim: config.agendaFim,
                       almocoInicio: config.almocoInicio,
                       almocoFim: config.almocoFim,
                       duracaoMinutos: config.duracaoSessaoMinutos,
-                      maxPorDia: config.maxSessoesPorDia,
+                      sessoesSimultaneas: config.sessoesSimultaneas,
                     })}
                   />
                 </div>

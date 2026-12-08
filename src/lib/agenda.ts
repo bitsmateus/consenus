@@ -1,13 +1,15 @@
 /**
- * Regras da agenda de sessões — pedido do cliente em 25/09, com o limite diário
- * acordado em 28/09 (o cálculo do cliente: 9 vagas de manhã + 12 à tarde dariam
- * 21 por dia, e ele quis um teto menor, redondo).
+ * Regras da agenda de sessões — pedido do cliente em 25/09, revisto em
+ * 08/12/2026 (duas salas, uma por conciliador, e sem teto diário).
  *
  *   - só em dia útil: nada de sábado, domingo, feriado nem ponto facultativo;
  *   - só das 09:00 às 17:00, com 12:00 às 13:00 fechado;
- *   - cada sessão ocupa a duração configurada (10 minutos desde 19/11/2026;
- *     antes, 20), e duas não podem se sobrepor;
- *   - no máximo 15 sessões por dia, mesmo havendo vaga de horário sobrando.
+ *   - os horários andam de duração em duração a partir da abertura (10 em 10
+ *     minutos desde 19/11/2026: 09:00, 09:10, 09:20…);
+ *   - cada sessão ocupa a duração configurada, e no mesmo horário cabem tantas
+ *     sessões quantas forem as salas (2 desde 08/12/2026: dois conciliadores);
+ *   - sem limite de sessões por dia: o teto de 15, de 28/09, caiu em 08/12/2026.
+ *     Marca-se enquanto houver horário com sala livre.
  *
  * Módulo puro, sem banco, na mesma linha de `prazos.ts`: o horário e a duração
  * vêm da configuração (CLAUDE.md, regra 12), e os dias sem sessão extras
@@ -24,10 +26,10 @@ export type RegrasDaAgenda = {
   fim: string;
   almocoInicio: string;
   almocoFim: string;
-  /** Quanto cada sessão ocupa. */
+  /** Quanto cada sessão ocupa — e o passo da grade de horários. */
   duracaoMinutos: number;
-  /** Teto de sessões no mesmo dia civil, mesmo com vaga de horário sobrando. */
-  maxPorDia: number;
+  /** Quantas sessões podem acontecer ao mesmo tempo: uma por sala (conciliador). */
+  sessoesSimultaneas: number;
 };
 
 /** Dia sem sessão cadastrado à mão: data "AAAA-MM-DD" e o motivo. */
@@ -198,23 +200,30 @@ export function validarHorario(
     return `Horário no intervalo de almoço: não há sessão das ${regras.almocoInicio} às ${regras.almocoFim}.`;
   }
 
-  const diaDoCandidato = diaCivil(inicio);
-  const noMesmoDia = marcadas.filter((s) => diaCivil(s.inicio) === diaDoCandidato).length;
-  if (noMesmoDia >= regras.maxPorDia) {
+  if ((comeca - abre) % regras.duracaoMinutos !== 0) {
+    const passo = regras.duracaoMinutos;
     return (
-      `Este dia já tem ${noMesmoDia} sessões marcadas — o máximo é ${regras.maxPorDia} por dia. ` +
-      "Escolha outro dia."
+      `Horário fora da grade: as sessões começam de ${passo} em ${passo} minutos a partir das ` +
+      `${regras.inicio} (${paraHora(abre)}, ${paraHora(abre + passo)}, ${paraHora(abre + 2 * passo)}…).`
     );
   }
 
+  // Sem teto diário (caiu em 08/12/2026): o que limita é ter sala livre no
+  // horário. Conta toda sessão que se sobrepõe ao candidato — inclusive alguma
+  // antiga fora da grade —, e só recusa quando todas as salas estão tomadas.
   const duracaoEmMs = regras.duracaoMinutos * 60_000;
-  const conflito = marcadas.find(
+  const sobrepostas = marcadas.filter(
     (s) => Math.abs(s.inicio.getTime() - inicio.getTime()) < duracaoEmMs
   );
-  if (conflito) {
+  if (sobrepostas.length >= regras.sessoesSimultaneas) {
+    const salas = regras.sessoesSimultaneas;
+    const quais = sobrepostas.map((s) => `${formatarDiaHora(s.inicio)} — ${s.rotulo}`).join("; ");
     return (
-      `Já existe sessão neste horário (${formatarDiaHora(conflito.inicio)} — ${conflito.rotulo}). ` +
-      `Cada sessão ocupa ${regras.duracaoMinutos} minutos e duas não podem acontecer ao mesmo tempo.`
+      `Já existe sessão neste horário ${salas === 1 ? "na sala" : `nas ${salas} salas`} (${quais}). ` +
+      `Cada sessão ocupa ${regras.duracaoMinutos} minutos e ` +
+      (salas === 1
+        ? "duas não podem acontecer ao mesmo tempo."
+        : `no máximo ${salas} acontecem ao mesmo tempo, uma por conciliador.`)
     );
   }
 
@@ -225,7 +234,8 @@ export function validarHorario(
  * A primeira vaga livre a partir de `desde`.
  *
  * Anda de duração em duração (10 em 10 minutos) a partir da abertura do dia, pulando o que
- * `validarHorario` recusa — dia bloqueado, almoço, sessão já marcada. A
+ * `validarHorario` recusa — dia bloqueado, almoço, horário com todas as salas
+ * ocupadas. A
  * sessão que nasce na abertura do procedimento cai aqui: D+30 às 14:00 é o
  * alvo, e se estiver ocupado ou for feriado ela vai para a próxima vaga.
  */
@@ -264,9 +274,12 @@ export function proximaVagaLivre(
 export function resumoDasRegras(regras: RegrasDaAgenda): string {
   return (
     `Sessões de segunda a sexta, das ${regras.inicio} às ${regras.fim} ` +
-    `(fechado das ${regras.almocoInicio} às ${regras.almocoFim}), ${regras.duracaoMinutos} minutos cada, ` +
-    `no máximo ${regras.maxPorDia} por dia; não há sessão em feriados nem pontos facultativos ` +
-    "e duas sessões não podem coincidir."
+    `(fechado das ${regras.almocoInicio} às ${regras.almocoFim}), de ${regras.duracaoMinutos} em ` +
+    `${regras.duracaoMinutos} minutos, ` +
+    (regras.sessoesSimultaneas === 1
+      ? "uma por horário"
+      : `até ${regras.sessoesSimultaneas} no mesmo horário (uma por conciliador)`) +
+    ", sem limite por dia; não há sessão em feriados nem pontos facultativos."
   );
 }
 

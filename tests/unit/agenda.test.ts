@@ -1,7 +1,9 @@
 /**
  * Regras da agenda de sessões — pedido do cliente em 25/09: só em dia útil,
- * das 09:00 às 17:00, fechado das 12:00 às 13:00, 20 minutos por sessão e
- * nunca duas ao mesmo tempo.
+ * das 09:00 às 17:00, fechado das 12:00 às 13:00. Revisto em 08/12/2026: duas
+ * salas (um conciliador em cada), até duas sessões no mesmo horário, sem teto
+ * diário. Aqui com sessões de 20 minutos, para exercitar a grade com outro
+ * passo; a configuração de produção é de 10 em 10 (ver o bloco no fim).
  */
 import { describe, expect, it } from "vitest";
 import { fromZonedTime } from "date-fns-tz";
@@ -22,8 +24,11 @@ const REGRAS: RegrasDaAgenda = {
   almocoInicio: "12:00",
   almocoFim: "13:00",
   duracaoMinutos: 20,
-  maxPorDia: 15,
+  sessoesSimultaneas: 1,
 };
+
+/** Como a câmara está desde 08/12/2026: 10 em 10 minutos, duas salas. */
+const DUAS_SALAS: RegrasDaAgenda = { ...REGRAS, duracaoMinutos: 10, sessoesSimultaneas: 2 };
 
 /** Instante em hora de parede de São Paulo, "AAAA-MM-DDTHH:MM". */
 const sp = (texto: string) => fromZonedTime(`${texto}:00`, "America/Sao_Paulo");
@@ -121,15 +126,18 @@ describe("horário permitido", () => {
   });
 });
 
-describe("duas sessões nunca ao mesmo tempo", () => {
+describe("com uma sala só, duas sessões nunca ao mesmo tempo", () => {
   const marcadas: SessaoMarcada[] = [
     { inicio: sp("2026-09-28T14:00"), rotulo: "procedimento 2026.0004" },
   ];
 
   it("recusa o mesmo horário e qualquer um que se sobreponha", () => {
-    expect(ok("2026-09-28T14:00", marcadas)).toMatch(/Já existe sessão neste horário/);
-    expect(ok("2026-09-28T14:10", marcadas)).toMatch(/Já existe sessão/);
-    expect(ok("2026-09-28T13:50", marcadas)).toMatch(/Já existe sessão/);
+    expect(ok("2026-09-28T14:00", marcadas)).toMatch(/Já existe sessão neste horário na sala/);
+    expect(ok("2026-09-28T14:00", marcadas)).toMatch(/duas não podem acontecer ao mesmo tempo/);
+    // sessão antiga, fora da grade, que invade o horário da grade
+    const antiga = [{ inicio: sp("2026-09-28T14:30"), rotulo: "antiga" }];
+    expect(ok("2026-09-28T14:20", antiga)).toMatch(/Já existe sessão/);
+    expect(ok("2026-09-28T14:40", antiga)).toMatch(/Já existe sessão/);
   });
 
   it("a mensagem diz qual procedimento ocupa o horário", () => {
@@ -146,42 +154,82 @@ describe("duas sessões nunca ao mesmo tempo", () => {
   });
 });
 
-/** N sessões de 20 em 20 minutos, começando às 09:00 de `dia`, pulando o almoço. */
-function marcarNoDia(dia: string, quantidade: number): SessaoMarcada[] {
-  const marcadas: SessaoMarcada[] = [];
-  for (let m = 9 * 60; m < 17 * 60 && marcadas.length < quantidade; m += 20) {
-    if (m >= 12 * 60 && m < 13 * 60) continue;
-    const hh = String(Math.floor(m / 60)).padStart(2, "0");
-    const mm = String(m % 60).padStart(2, "0");
-    marcadas.push({ inicio: sp(`${dia}T${hh}:${mm}`), rotulo: `sessão ${marcadas.length + 1}` });
-  }
-  return marcadas;
-}
-
-describe("limite de sessões por dia (pedido do cliente em 28/09: no máximo 15)", () => {
-  it("aceita a 15ª sessão do dia, num horário livre", () => {
-    const marcadas = marcarNoDia("2026-09-28", 14);
-    expect(ok("2026-09-28T16:40", marcadas)).toBeNull();
-  });
-
-  it("recusa a 16ª sessão do dia, mesmo com horário livre", () => {
-    const marcadas = marcarNoDia("2026-09-28", 15);
-    expect(ok("2026-09-28T16:40", marcadas)).toMatch(
-      /Este dia já tem 15 sessões marcadas — o máximo é 15 por dia/
+describe("grade de horários", () => {
+  it("recusa horário fora da grade, dizendo qual é a grade", () => {
+    expect(ok("2026-09-28T14:10")).toMatch(
+      /fora da grade: as sessões começam de 20 em 20 minutos a partir das 09:00 \(09:00, 09:20, 09:40…\)/
     );
   });
 
-  it("o limite é por dia: outro dia com 15 sessões continua livre", () => {
-    const marcadas = marcarNoDia("2026-09-28", 15);
-    expect(ok("2026-09-29T09:00", marcadas)).toBeNull();
+  it("com sessões de 10 minutos, toda hora redonda de 10 em 10 serve", () => {
+    for (const hora of ["09:00", "09:10", "09:50", "13:00", "14:30", "16:50"]) {
+      expect(validarHorario(sp(`2026-09-28T${hora}`), DUAS_SALAS, [], []), hora).toBeNull();
+    }
+    expect(validarHorario(sp("2026-09-28T14:05"), DUAS_SALAS, [], [])).toMatch(/fora da grade/);
+  });
+});
+
+describe("duas salas, uma por conciliador (pedido do cliente em 08/12/2026)", () => {
+  const val = (texto: string, marcadas: SessaoMarcada[]) =>
+    validarHorario(sp(texto), DUAS_SALAS, [], marcadas);
+  const uma = [{ inicio: sp("2026-09-28T14:00"), rotulo: "procedimento 2026.0004" }];
+  const duas = [...uma, { inicio: sp("2026-09-28T14:00"), rotulo: "procedimento 2026.0005" }];
+
+  it("aceita a segunda sessão no mesmo horário", () => {
+    expect(val("2026-09-28T14:00", uma)).toBeNull();
   });
 
-  it("próxima vaga livre pula o dia que já bateu o limite, mesmo com horário vago", () => {
-    const marcadas = marcarNoDia("2026-09-28", 15);
-    // ainda sobrariam 16:40 e o resto da tarde livres por horário, mas o dia já
-    // está no teto — a vaga tem que ir para o próximo dia útil
-    const vaga = proximaVagaLivre(sp("2026-09-28T09:00"), REGRAS, [], marcadas);
+  it("recusa a terceira, dizendo quais procedimentos ocupam as duas salas", () => {
+    const erro = val("2026-09-28T14:00", duas);
+    expect(erro).toMatch(/Já existe sessão neste horário nas 2 salas/);
+    expect(erro).toContain("procedimento 2026.0004");
+    expect(erro).toContain("procedimento 2026.0005");
+    expect(erro).toMatch(/no máximo 2 acontecem ao mesmo tempo, uma por conciliador/);
+  });
+
+  it("o horário seguinte, colado, está livre nas duas salas", () => {
+    expect(val("2026-09-28T14:10", duas)).toBeNull();
+    expect(val("2026-09-28T13:50", duas)).toBeNull();
+  });
+
+  it("próxima vaga livre preenche as duas salas antes de andar 10 minutos", () => {
+    const marcadas: SessaoMarcada[] = [];
+    const vagas: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const vaga = proximaVagaLivre(sp("2026-09-28T14:00"), DUAS_SALAS, [], marcadas);
+      vagas.push(diaHora(vaga));
+      marcadas.push({ inicio: vaga, rotulo: `sessão ${i + 1}` });
+    }
+    expect(vagas).toEqual([
+      "2026-09-28T14:00",
+      "2026-09-28T14:00",
+      "2026-09-28T14:10",
+      "2026-09-28T14:10",
+      "2026-09-28T14:20",
+    ]);
+  });
+
+  it("sem limite por dia: o dia inteiro, nas duas salas, cabe — 84 sessões", () => {
+    // 09:00–12:00 e 13:00–17:00 são 7 horas = 42 horários de 10 minutos × 2 salas
+    const marcadas: SessaoMarcada[] = [];
+    let vaga = proximaVagaLivre(sp("2026-09-28T09:00"), DUAS_SALAS, [], marcadas);
+    while (diaCivil(vaga) === "2026-09-28") {
+      marcadas.push({ inicio: vaga, rotulo: `sessão ${marcadas.length + 1}` });
+      vaga = proximaVagaLivre(sp("2026-09-28T09:00"), DUAS_SALAS, [], marcadas);
+    }
+    expect(marcadas).toHaveLength(84);
+    expect(diaHora(marcadas.at(-1)!.inicio)).toBe("2026-09-28T16:50");
+    // lotado o dia, a vaga seguinte é a abertura do próximo dia útil
     expect(diaHora(vaga)).toBe("2026-09-29T09:00");
+  });
+
+  it("sessão antiga fora da grade também ocupa sala", () => {
+    const marcadas = [
+      { inicio: sp("2026-09-28T14:05"), rotulo: "antiga" },
+      { inicio: sp("2026-09-28T14:00"), rotulo: "nova" },
+    ];
+    expect(val("2026-09-28T14:00", marcadas)).toMatch(/nas 2 salas/);
+    expect(val("2026-09-28T14:10", marcadas)).toBeNull();
   });
 });
 

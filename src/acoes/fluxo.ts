@@ -163,7 +163,7 @@ export async function confirmarData(entrada: FormData): Promise<void> {
 
   // É aqui que a agenda entra (pedido do cliente em 14/10): a data reservada
   // na abertura é só D+30 e não ocupou vaga. Se ela ainda serve (dia útil,
-  // expediente, sem outra sessão, abaixo do limite do dia), vira a data da
+  // expediente, com sala livre no horário), vira a data da
   // sessão; senão a sessão vai para a próxima vaga livre depois dela.
   const reservada = ato.dataReservada;
   const { dataEfetivada } = await db.$transaction(async (tx) => {

@@ -165,6 +165,16 @@ Ajustes feitos depois de o sistema subir, fora do escopo das sprints:
   vaga de horário além do que ele queria marcar. `maxSessoesPorDia` em
   `ConfiguracaoSistema` (padrão 15) limita o dia mesmo com horário livre — vale
   na confirmação da data e ao alterar a agenda, junto das demais regras.
+  **Revogado em 08/12/2026** — ver o item seguinte.
+- **Duas salas e sem limite diário (08/12/2026).** A câmara passou a ter dois
+  ambientes, cada um com o seu conciliador: no mesmo horário cabem até duas
+  sessões (`sessoesSimultaneas` em `ConfiguracaoSistema`, padrão 2), e o teto de
+  15 por dia caiu — marca-se enquanto houver horário com sala livre (84 por dia
+  na grade atual: 42 horários × 2 salas). Os horários andam de 10 em 10 minutos a
+  partir da abertura (09:00, 09:10…); hora fora da grade é recusada. A coluna
+  `maxSessoesPorDia` saiu na migração `duas_salas_sem_limite_diario`. O sistema
+  **não** registra em qual sala/conciliador cada sessão cai — só controla a
+  quantidade por horário.
 - **Sub-perfis (correção, 25/09/2026).** As ações que nenhum sub-perfil lista
   (agenda, sessão, ata, termo, cancelamento, observação, laudo) só exigiam
   `exigirEquipe()` e passavam para qualquer operador; agora exigem
