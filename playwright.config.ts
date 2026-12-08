@@ -25,6 +25,8 @@ export default defineConfig({
   // sob demanda e ainda atende os outros workers em paralelo. Sozinho o teste
   // leva segundos; acompanhado, encostava no limite antigo.
   timeout: 60_000,
+  // segundo fator do operador ativado uma vez, antes dos workers paralelos
+  globalSetup: "./tests/e2e/preparo-global.ts",
   use: {
     baseURL: process.env.URL_BASE ?? "http://localhost:3000",
     locale: "pt-BR",
