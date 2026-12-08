@@ -289,8 +289,7 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
     // redireciona para a URL pré-assinada; o storage entrega o arquivo como
     // anexo. Conferidas uma a uma, a falha diz qual das duas quebrou e com
     // que resposta, em vez de só "o download não veio".
-    const link = page.getByRole("link", { name: "Baixar" }).first();
-    const rota = await link.getAttribute("href");
+    const rota = await page.getByRole("link", { name: "Baixar" }).first().getAttribute("href");
     const redirecionamento = await page.request.get(rota!, { maxRedirects: 0 });
     expect(redirecionamento.status(), await redirecionamento.text()).toBe(302);
     const preAssinada = redirecionamento.headers()["location"]!;
@@ -298,14 +297,13 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
 
     const arquivo = await page.request.get(preAssinada);
     expect(arquivo.status(), `storage respondeu: ${(await arquivo.text()).slice(0, 500)}`).toBe(200);
-    expect(arquivo.headers()["content-disposition"]).toMatch(/^attachment/);
+    // "attachment" com o nome do arquivo é o que faz o navegador baixar em vez
+    // de abrir. Conferido no cabeçalho, e não pelo evento de download: o
+    // Chromium do CI trava no clique de link que termina em download.
+    expect(arquivo.headers()["content-disposition"]).toMatch(
+      /^attachment; filename="CO-[A-Z]+-\d{4}-\d{6}\.pdf"$/
+    );
     expect((await arquivo.body()).subarray(0, 5).toString()).toBe("%PDF-");
-
-    const [download] = await Promise.all([
-      page.waitForEvent("download", { timeout: 30_000 }),
-      page.getByRole("link", { name: "Baixar" }).first().click(),
-    ]);
-    expect(await download.suggestedFilename()).toMatch(/^CO-[A-Z]+-\d{4}-\d{6}\.pdf$/);
   });
 
   test("o código emitido é reconhecido na verificação pública, sem sessão", async ({ browser }) => {
