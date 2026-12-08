@@ -41,6 +41,8 @@ export type DadosDaAta = {
   motivoPrejudicada: string | null;
   observacoes: string | null;
   conciliador: string | null;
+  /** número de registro do conciliador, impresso abaixo do nome na assinatura */
+  registroConciliador?: string | null;
   /** nome e documento de quem assina, do cadastro; sem isso as linhas saem em branco */
   identificacao?: IdentificacaoDosLados;
 };
@@ -89,10 +91,14 @@ function lista(nomes: string[]): string {
 }
 
 /** Cinco linhas de assinatura, conforme o modelo: conciliador e os dois lados. */
-function assinaturas(conciliador: string | null, identificacao?: IdentificacaoDosLados): string {
+function assinaturas(
+  conciliador: string | null,
+  registroConciliador: string | null | undefined,
+  identificacao?: IdentificacaoDosLados
+): string {
   return `
 <div style="margin-top:16mm;">
-  ${assinaturaDoConciliador(conciliador)}
+  ${assinaturaDoConciliador(conciliador, registroConciliador)}
   ${assinaturasDasPartes({
     ladoA: { titular: "Interessado Solicitante", procurador: "Procurador do Solicitante" },
     ladoB: { titular: "Interessado Convidado", procurador: "Procurador do Convidado" },
@@ -176,7 +182,7 @@ interessados quanto à adoção das medidas que entenderem cabíveis.</p>
 <p>Lida e aprovada, segue a presente Ata assinada eletronicamente pelos participantes ou
 certificada pela Consensus One, conforme a modalidade de realização da sessão.</p>
 
-${assinaturas(dados.conciliador, dados.identificacao)}`;
+${assinaturas(dados.conciliador, dados.registroConciliador, dados.identificacao)}`;
 
   return montarDocumento(corpo);
 }

@@ -85,21 +85,33 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-describe("lavrar a ata exige Conciliador vinculado", () => {
+describe("lavrar a ata exige Conciliador vinculado, com número de registro", () => {
   it("sem Conciliador: recusa, e a ata não é emitida", async () => {
     const atoId = await sessaoRealizada(false);
     await expect(gerarAta(formulario(atoId))).rejects.toThrow(/Vincule o Conciliador/);
     expect(emitirDocumento).not.toHaveBeenCalled();
   });
 
-  it("com Conciliador: segue para a emissão, com o nome dele na ata", async () => {
+  it("Conciliador sem número de registro no cadastro: recusa, dizendo quem é", async () => {
+    await db.pessoa.update({ where: { id: conciliadorId }, data: { registroConciliador: null } });
+    const atoId = await sessaoRealizada(true);
+    await expect(gerarAta(formulario(atoId))).rejects.toThrow(
+      new RegExp(`Informe o número de registro do Conciliador \\(Conciliador ${MARCA}\\)`)
+    );
+    expect(emitirDocumento).not.toHaveBeenCalled();
+  });
+
+  it("com Conciliador e registro: segue para a emissão, com o nome e o registro na ata", async () => {
+    await db.pessoa.update({ where: { id: conciliadorId }, data: { registroConciliador: "CNJ 12.345" } });
+    let html = "";
     emitirDocumento.mockImplementation(async ({ montarHtml }) => {
-      const html = montarHtml("CO-AT-TESTE");
-      expect(html).toContain(`Conciliador ${MARCA}`);
+      html = montarHtml("CO-AT-TESTE");
       return { codigo: "CO-AT-TESTE" };
     });
     const atoId = await sessaoRealizada(true);
     await gerarAta(formulario(atoId));
     expect(emitirDocumento).toHaveBeenCalledTimes(1);
+    expect(html).toContain(`Conciliador ${MARCA}`);
+    expect(html).toContain("Registro nº CNJ 12.345");
   });
 });

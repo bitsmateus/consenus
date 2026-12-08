@@ -236,13 +236,17 @@ export function cabecalhoDoDocumento(titulo: string, codigo: string): string {
  * Linha de assinatura do Conciliador — sempre a primeira, sozinha, tanto na
  * Ata quanto no Termo de Acordo.
  */
-export function assinaturaDoConciliador(conciliador: string | null): string {
+export function assinaturaDoConciliador(conciliador: string | null, registro?: string | null): string {
+  // o registro só vai na Ata (pedido do cliente em 08/12/2026); o Termo de
+  // Acordo chama sem ele e sai como sempre saiu
   return `
   <div class="assinatura">
     ${marcaDaAncora("conciliador")}
     <div class="linha"></div>
     <div class="cargo">${escapar(conciliador) || "Nome:"}</div>
-    <div class="cargo" style="font-weight:bold;">Conciliador</div>
+    <div class="cargo" style="font-weight:bold;">Conciliador</div>${
+      registro ? `\n    <div class="cargo">Registro nº ${escapar(registro)}</div>` : ""
+    }
   </div>`;
 }
 

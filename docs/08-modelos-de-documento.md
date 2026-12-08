@@ -120,6 +120,7 @@ desenvolvimento, conclusão e encerramento.
 | `{{motivo_prejudicada}}` | só quando prejudicada |
 | `{{observacoes}}` | livre |
 | `{{hora_encerramento}}` | `Ato.horaEncerramento` |
+| registro do conciliador | `Pessoa.registroConciliador` do Conciliador vinculado — impresso abaixo do nome, na linha de assinatura (pedido do cliente em 08/12/2026). Sem ele a ata não é lavrada |
 
 ### Os cinco desfechos possíveis
 

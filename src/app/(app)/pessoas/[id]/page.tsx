@@ -90,6 +90,7 @@ export default async function PaginaDePessoa({ params }: { params: Promise<{ id:
             cep: pessoa.cep ?? "",
             tipoProcurador: pessoa.tipoProcurador ?? "",
             oab: pessoa.oab ?? "",
+            registroConciliador: pessoa.registroConciliador ?? "",
             vinculadoAId: pessoa.vinculadoAId ?? "",
           }}
         />

@@ -191,6 +191,7 @@ beforeAll(async () => {
   pessoas.solicitante = await pessoa("Solicitante", `${MARCA}01`, `sol.${MARCA}@exemplo.test`);
   pessoas.convidado = await pessoa("Convidado", `${MARCA}02`, `conv.${MARCA}@exemplo.test`);
   pessoas.conciliador = await pessoa("Conciliador", `${MARCA}03`, `conc.${MARCA}@exemplo.test`);
+  await db.pessoa.update({ where: { id: pessoas.conciliador }, data: { registroConciliador: "CONC-0001" } });
 });
 
 beforeEach(() => {

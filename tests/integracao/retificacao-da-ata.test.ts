@@ -103,6 +103,7 @@ beforeAll(async () => {
   pessoas.solicitante = await pessoa("Solicitante", `${MARCA}01`);
   pessoas.convidado = await pessoa("Convidado", `${MARCA}02`);
   pessoas.conciliador = await pessoa("Conciliador", `${MARCA}03`);
+  await db.pessoa.update({ where: { id: pessoas.conciliador }, data: { registroConciliador: "CONC-0001" } });
 });
 
 beforeEach(() => cancelarDocumento.mockClear());

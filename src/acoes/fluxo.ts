@@ -482,7 +482,11 @@ async function carregarParaAta(atoId: string) {
   const ato = await db.ato.findUnique({
     where: { id: atoId },
     include: {
-      partes: { include: { pessoa: { select: { nome: true, documento: true, oab: true } } } },
+      partes: {
+        include: {
+          pessoa: { select: { nome: true, documento: true, oab: true, registroConciliador: true } },
+        },
+      },
       documentos: {
         where: { tipo: TipoDocumento.ATA },
         orderBy: { criadoEm: "desc" },
@@ -500,10 +504,19 @@ async function carregarParaAta(atoId: string) {
   }
   // A ata leva o nome e a linha de assinatura do Conciliador; sem ele
   // vinculado, sairia sem ambos (relato do cliente em 26/10).
-  if (!ato.partes.some((p) => p.papel === PapelNoAto.CONCILIADOR)) {
+  const conciliador = ato.partes.find((p) => p.papel === PapelNoAto.CONCILIADOR);
+  if (!conciliador) {
     throw new FluxoInvalido(
       "Vincule o Conciliador ao procedimento antes de lavrar a ata. Ela leva o nome dele " +
         "e a linha de assinatura."
+    );
+  }
+  // A ata precisa constar o número de registro do conciliador (pedido do
+  // cliente em 08/12/2026); sem ele no cadastro, sairia incompleta.
+  if (!conciliador.pessoa.registroConciliador) {
+    throw new FluxoInvalido(
+      `Informe o número de registro do Conciliador (${conciliador.pessoa.nome}) no cadastro ` +
+        "dele antes de lavrar a ata. O registro consta da ata, junto da assinatura."
     );
   }
   return ato;
@@ -554,6 +567,7 @@ async function emitirAta(
         motivoPrejudicada: ato.motivoPrejudicada,
         observacoes: ato.observacoesSessao,
         conciliador: conciliador?.pessoa.nome ?? null,
+        registroConciliador: conciliador?.pessoa.registroConciliador ?? null,
         identificacao: identificarLados(ato.partes),
       }),
     aoRegistrar,

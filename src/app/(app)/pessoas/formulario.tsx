@@ -24,6 +24,7 @@ type Valores = {
   cep: string;
   tipoProcurador: TipoProcurador | "";
   oab: string;
+  registroConciliador: string;
   vinculadoAId: string;
 };
 
@@ -137,6 +138,19 @@ export function FormularioDePessoa({
             opcoes={empresas.map((e) => ({ valor: e.id, rotulo: e.nome }))}
           />
         )}
+      </fieldset>
+
+      <fieldset className="mb-6">
+        <legend className="mb-3 text-xs font-semibold uppercase tracking-wide text-carvao-500">
+          Atuação como conciliador
+        </legend>
+
+        <Campo
+          rotulo="Número de registro do conciliador"
+          name="registroConciliador"
+          defaultValue={valores.registroConciliador}
+          dica="Consta da Ata, junto da assinatura. Obrigatório para quem conduz sessão."
+        />
       </fieldset>
 
       <fieldset className="mb-6">

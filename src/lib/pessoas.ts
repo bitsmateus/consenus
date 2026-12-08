@@ -35,6 +35,7 @@ export const esquemaDePessoa = z.object({
   cep: z.string().trim().optional(),
   tipoProcurador: z.union([z.nativeEnum(TipoProcurador), z.literal("")]).optional(),
   oab: z.string().trim().optional(),
+  registroConciliador: z.string().trim().max(60, "Registro do conciliador muito longo.").optional(),
   vinculadoAId: z.string().trim().optional(),
 });
 
@@ -94,6 +95,7 @@ export function montarDadosDePessoa(dados: z.infer<typeof esquemaDePessoa>) {
     cep: dados.cep ? apenasDigitos(dados.cep) : null,
     tipoProcurador: dados.tipoProcurador || null,
     oab: dados.oab || null,
+    registroConciliador: dados.registroConciliador || null,
     vinculadoAId: dados.vinculadoAId || null,
   };
 }

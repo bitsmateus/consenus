@@ -74,7 +74,8 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
       tipo: "Pessoa física" | "Pessoa jurídica",
       nome: string,
       documento: string,
-      natureza?: string
+      natureza?: string,
+      registroConciliador?: string
     ) => {
       await page.goto("/pessoas/nova");
       await page.getByLabel("Tipo").selectOption({ label: tipo });
@@ -86,6 +87,9 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
         await page.getByLabel("Natureza").selectOption({ label: natureza });
         if (natureza === "Advogado") await page.getByLabel("OAB").fill(`OAB/SP ${MARCA}`);
       }
+      if (registroConciliador) {
+        await page.getByLabel("Número de registro do conciliador").fill(registroConciliador);
+      }
       await page.getByRole("button", { name: "Cadastrar pessoa" }).click();
       await page.waitForURL((url) => /^\/pessoas\/[a-z0-9]{10,}$/.test(url.pathname));
     };
@@ -93,7 +97,8 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
     await cadastrar("Pessoa física", SOLICITANTE, CPF_SOLICITANTE);
     await cadastrar("Pessoa jurídica", CONVIDADO, CNPJ_CONVIDADO);
     await cadastrar("Pessoa física", PROCURADOR, CPF_PROCURADOR, "Advogado");
-    await cadastrar("Pessoa física", CONCILIADORA, CPF_CONCILIADORA);
+    // a ata leva o número de registro do conciliador (pedido de 08/12/2026)
+    await cadastrar("Pessoa física", CONCILIADORA, CPF_CONCILIADORA, undefined, `REG-${MARCA}`);
 
     // abertura do procedimento
     await page.goto("/atos/novo");

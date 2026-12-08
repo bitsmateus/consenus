@@ -119,6 +119,11 @@ model Pessoa {
   // ---- quando a pessoa atua como procuradora ----
   tipoProcurador TipoProcurador?
   oab            String? // advogado ou escritório
+
+  // ---- quando a pessoa atua como conciliadora ----
+  /// Número de registro do(a) conciliador(a). Consta da Ata, junto da linha de
+  /// assinatura — pedido do cliente em 08/12/2026.
+  registroConciliador String?
   /// empresa/escritório ao qual este representante está vinculado
   vinculadoAId   String?
   vinculadoA     Pessoa?         @relation("Vinculo", fields: [vinculadoAId], references: [id])

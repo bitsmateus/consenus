@@ -128,3 +128,18 @@ describe("âncoras da assinatura eletrônica (ZapSign)", () => {
     expect(html).toMatch(/\.ancora-assinatura\s*\{[^}]*height:\s*0;[^}]*color:\s*#ffffff;/);
   });
 });
+
+describe("registro do conciliador (pedido do cliente em 08/12/2026)", () => {
+  it("a Ata traz o número de registro abaixo do nome do conciliador", () => {
+    const html = ataDaSessao({ ...ATA, registroConciliador: "CNJ 12.345" });
+    expect(html).toMatch(/Fulano<\/div>\s*<div class="cargo" style="font-weight:bold;">Conciliador<\/div>\s*<div class="cargo">Registro nº CNJ 12\.345<\/div>/);
+  });
+
+  it("o registro passa pelo escape de HTML", () => {
+    expect(ataDaSessao({ ...ATA, registroConciliador: "<b>x</b>" })).toContain("Registro nº &lt;b&gt;x&lt;/b&gt;");
+  });
+
+  it("o Termo de Acordo continua sem o registro", () => {
+    expect(termoDeAcordo(TERMO)).not.toContain("Registro nº");
+  });
+});
