@@ -41,7 +41,12 @@ const CPF_CONCILIADORA = cpfValido("384162970");
 
 let numero = "";
 
-test.beforeAll(async () => {
+test.beforeAll(async ({}, info) => {
+  // O beforeAll roda em cada projeto, mesmo com os testes pulados fora do
+  // desktop. Sem este retorno, o worker do celular apagava o procedimento e
+  // zerava o segundo fator do admin no meio do fluxo do desktop.
+  if (info.project.name !== "desktop") return;
+
   await zerarSegundoFator(CONTAS.admin);
 
   // limpa resíduo de execução anterior, para o teste poder repetir
