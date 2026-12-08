@@ -38,7 +38,7 @@ services:
   # Cria o bucket na subida e sai. A imagem oficial do MinIO não cria bucket
   # nenhum sozinha, e sem ele o primeiro upload morre em NoSuchBucket — o
   # README não avisava, então clone novo não conseguia anexar documento. O CI
-  # não passa por isto porque usa a imagem da bitnami, que aceita
+  # não passa por isto porque usa a imagem da bitnami (bitnamilegacy), que aceita
   # MINIO_DEFAULT_BUCKETS.
   criar-bucket:
     image: minio/mc:latest

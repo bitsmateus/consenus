@@ -19,9 +19,11 @@ jobs:
           --health-cmd pg_isready --health-interval 5s --health-retries 10
         ports: ["5432:5432"]
 
-      # object storage: os testes ponta a ponta emitem PDF e precisam guardá-lo
+      # object storage: os testes ponta a ponta emitem PDF e precisam guardá-lo.
+      # A Bitnami tirou as imagens de docker.io/bitnami; as mesmas seguem em
+      # bitnamilegacy, que ainda aceita MINIO_DEFAULT_BUCKETS (a oficial não).
       minio:
-        image: bitnami/minio:latest
+        image: bitnamilegacy/minio:latest
         env:
           MINIO_ROOT_USER: consensus
           MINIO_ROOT_PASSWORD: consensus123
