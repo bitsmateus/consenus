@@ -66,7 +66,11 @@ export async function entrar(pag: Page, email: string): Promise<void> {
     // NÃO usar getByText("Ativa"): o casamento é por substring e sem diferenciar
     // maiúscula, então "Ativa" casa com "Inativa" e o teste seguiria antes de a
     // ativação terminar. Este texto só aparece com o segundo fator já ativo.
-    await expect(pag.getByText(/Não pode ser desativada em perfis internos/)).toBeVisible();
+    // Mesmo prazo largo de acima: no primeiro teste da bateria, a ação de
+    // ativar ainda está sendo compilada pelo servidor de desenvolvimento.
+    await expect(pag.getByText(/Não pode ser desativada em perfis internos/)).toBeVisible({
+      timeout: 30_000,
+    });
   }
 }
 
