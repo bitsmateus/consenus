@@ -285,6 +285,22 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
       await expect(page.getByText(rotulo).first()).toBeVisible();
     }
 
+    // O download passa por duas pontas: o sistema confere o acesso e
+    // redireciona para a URL pré-assinada; o storage entrega o arquivo como
+    // anexo. Conferidas uma a uma, a falha diz qual das duas quebrou e com
+    // que resposta, em vez de só "o download não veio".
+    const link = page.getByRole("link", { name: "Baixar" }).first();
+    const rota = await link.getAttribute("href");
+    const redirecionamento = await page.request.get(rota!, { maxRedirects: 0 });
+    expect(redirecionamento.status(), await redirecionamento.text()).toBe(302);
+    const preAssinada = redirecionamento.headers()["location"]!;
+    expect(preAssinada).toMatch(/X-Amz-Expires=600/); // 10 minutos (CLAUDE.md, regra 4)
+
+    const arquivo = await page.request.get(preAssinada);
+    expect(arquivo.status(), `storage respondeu: ${(await arquivo.text()).slice(0, 500)}`).toBe(200);
+    expect(arquivo.headers()["content-disposition"]).toMatch(/^attachment/);
+    expect((await arquivo.body()).subarray(0, 5).toString()).toBe("%PDF-");
+
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 30_000 }),
       page.getByRole("link", { name: "Baixar" }).first().click(),
