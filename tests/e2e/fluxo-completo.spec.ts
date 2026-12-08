@@ -31,11 +31,13 @@ const MARCA = String(Date.now()).slice(-6);
 const SOLICITANTE = `Adriana Prado ${MARCA}`;
 const CONVIDADO = `Metalúrgica Aurora ${MARCA}`;
 const PROCURADOR = `Tiago Bastos ${MARCA}`;
+const CONCILIADORA = `Renata Coutinho ${MARCA}`;
 
 /** Dígito verificador calculado, para o teste não falhar por documento inválido. */
 const CPF_SOLICITANTE = cpfValido("168995350");
 const CNPJ_CONVIDADO = cnpjValido("042520110001");
 const CPF_PROCURADOR = cpfValido("275051760");
+const CPF_CONCILIADORA = cpfValido("384162970");
 
 let numero = "";
 
@@ -43,7 +45,7 @@ test.beforeAll(async () => {
   await zerarSegundoFator(CONTAS.admin);
 
   // limpa resíduo de execução anterior, para o teste poder repetir
-  const documentos = [CPF_SOLICITANTE, CNPJ_CONVIDADO, CPF_PROCURADOR];
+  const documentos = [CPF_SOLICITANTE, CNPJ_CONVIDADO, CPF_PROCURADOR, CPF_CONCILIADORA];
   const pessoas = await db.pessoa.findMany({
     where: { documento: { in: documentos } },
     select: { id: true },
@@ -86,6 +88,7 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
     await cadastrar("Pessoa física", SOLICITANTE, CPF_SOLICITANTE);
     await cadastrar("Pessoa jurídica", CONVIDADO, CNPJ_CONVIDADO);
     await cadastrar("Pessoa física", PROCURADOR, CPF_PROCURADOR, "Advogado");
+    await cadastrar("Pessoa física", CONCILIADORA, CPF_CONCILIADORA);
 
     // abertura do procedimento
     await page.goto("/atos/novo");
@@ -119,6 +122,19 @@ test.describe("um procedimento do cadastro ao arquivamento", () => {
     await escolherVinculo("Representa", SOLICITANTE);
     await page.getByRole("button", { name: "Vincular" }).click();
     await expect(page.getByText(new RegExp(`representa ${SOLICITANTE}`)).first()).toBeVisible();
+
+    // vínculo do Conciliador: sem ele a ata não é lavrada (regra de 26/10),
+    // porque leva o nome dele e a linha de assinatura
+    await escolherVinculo("Pessoa", CONCILIADORA);
+    await page.getByLabel("Papel").selectOption({ label: "Conciliador" });
+    await page.getByRole("button", { name: "Vincular" }).click();
+    await expect
+      .poll(() =>
+        db.parteDoAto.count({
+          where: { ato: { numero }, papel: "CONCILIADOR", pessoa: { nome: CONCILIADORA } },
+        })
+      )
+      .toBe(1);
   });
 
   test("passo 2 — Carta-Convite ao Solicitante, com código e QR Code", async ({ page }) => {
