@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   DesfechoSessao,
   ItemDaDocumentacao,
@@ -10,7 +11,6 @@ import {
   conferirItem,
   confirmarData,
   emitirCartaAoConvidado,
-  gerarAta,
 } from "@/acoes/fluxo";
 import { ITENS_DA_DOCUMENTACAO, faltamItens } from "@/lib/documentacao";
 import { emitirCartaAoSolicitante } from "@/acoes/documentos";
@@ -21,6 +21,7 @@ import { podeCancelarAto } from "@/lib/autorizacao";
 import { formatarData } from "@/lib/formato";
 import { sessaoAntesDaDataMarcada } from "@/lib/prazos";
 import { FormularioDaSessao, FormularioDoTermo } from "./formularios-da-sessao";
+import { LavrarAta } from "./lavrar-ata";
 import { ROTULO_TIPO } from "./secao-documentos";
 import { RetificarAta } from "./retificar-ata";
 import { ataJaAssinada, envioAindaAberto } from "@/lib/retificacao";
@@ -61,7 +62,12 @@ export function SecaoDeFluxo({
       substituidoPorId: string | null;
       emAssinatura: { status: StatusAssinatura; jaAssinaram: number } | null;
     }[];
-    partes: { id: string; pessoa: { nome: string }; papel: string; compareceu: boolean | null }[];
+    partes: {
+      id: string;
+      pessoa: { id: string; nome: string; registroConciliador: string | null };
+      papel: string;
+      compareceu: boolean | null;
+    }[];
     horaInicio: Date | null;
     horaEncerramento: Date | null;
     outrosPresentes: string | null;
@@ -77,7 +83,10 @@ export function SecaoDeFluxo({
     (d) => d.tipo === TipoDocumento.ATA && !d.substituidoPorId
   );
   const podeRetificar = Boolean(ataVigente && !ataJaAssinada(ataVigente.emAssinatura));
-  const semConciliador = !ato.partes.some((p) => p.papel === "CONCILIADOR");
+  const conciliador = ato.partes.find((p) => p.papel === "CONCILIADOR");
+  const semConciliador = !conciliador;
+  // a ata leva o número de registro do conciliador (pedido de 08/12/2026)
+  const conciliadorSemRegistro = conciliador && !conciliador.pessoa.registroConciliador;
   const temTermo = ato.documentos.some((d) => d.tipo === TipoDocumento.TERMO_ACORDO);
   const pendentes = faltamItens(ato.conferencias);
   const cabeAcordo =
@@ -281,6 +290,20 @@ export function SecaoDeFluxo({
           </p>
         )}
 
+      {conciliadorSemRegistro &&
+        (ato.status === StatusAto.CONVIDADO_CONVOCADO ||
+          ato.status === StatusAto.SESSAO_REALIZADA) &&
+        !temAta && (
+          <p className="mb-3 rounded-md bg-atencao-bg px-3 py-2.5 text-xs leading-relaxed text-atencao">
+            <strong>Conciliador sem número de registro.</strong> A ata traz o registro do
+            Conciliador junto da assinatura e não é lavrada sem ele. Informe-o no{" "}
+            <Link href={`/pessoas/${conciliador.pessoa.id}`} className="font-medium underline">
+              cadastro de {conciliador.pessoa.nome}
+            </Link>
+            , em &ldquo;Atuação como conciliador&rdquo;.
+          </p>
+        )}
+
       {ato.status === StatusAto.CONVIDADO_CONVOCADO && (
         <div className="mb-3">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-dourado-600">
@@ -301,15 +324,7 @@ export function SecaoDeFluxo({
 
       {/* ---------------------------------------------- ata */}
       {ato.status === StatusAto.SESSAO_REALIZADA && !temAta && (
-        <form action={gerarAta} className="mb-3 rounded-lg bg-dourado-100 p-4">
-          <input type="hidden" name="atoId" value={ato.id} />
-          <p className="mb-3 text-xs leading-relaxed text-dourado-600">
-            Sessão registrada. <strong>A ata é obrigatória</strong> e encerra a
-            esteira — vale para qualquer desfecho, inclusive quando ninguém
-            comparece ou não houve acordo.
-          </p>
-          <BotaoDeAcao sucesso="Ata lavrada." carregandoTexto="Lavrando...">Lavrar a Ata</BotaoDeAcao>
-        </form>
+        <LavrarAta atoId={ato.id} />
       )}
 
       {/* ---------------------------------------------- retificação da ata */}

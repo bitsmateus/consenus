@@ -76,7 +76,7 @@ async function comAtaLavrada() {
     include: { partes: true },
   });
   criados.atos.push(ato.id);
-  await gerarAta(formulario({ atoId: ato.id }));
+  expect(await gerarAta({}, formulario({ atoId: ato.id }))).toEqual({ aviso: "Ata lavrada." });
   const ata = await db.documento.findFirstOrThrow({ where: { atoId: ato.id, tipo: "ATA" } });
   return { ato, ata };
 }
@@ -206,7 +206,8 @@ describe("retificar a ata", () => {
 
   it("lavrar a ata de novo pelo caminho normal continua recusado", async () => {
     const { ato } = await comAtaLavrada();
-    await expect(gerarAta(formulario({ atoId: ato.id }))).rejects.toThrow(/já foi lavrada/);
+    const resposta = await gerarAta({}, formulario({ atoId: ato.id }));
+    expect(resposta.erro).toMatch(/já foi lavrada/);
   });
 
   it("encerramento antes do início é recusado", async () => {

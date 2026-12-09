@@ -574,12 +574,35 @@ async function emitirAta(
   });
 }
 
-/** Lavra a ata. Obrigatória em toda sessão, qualquer que seja o desfecho. */
-export async function gerarAta(entrada: FormData): Promise<void> {
+/**
+ * Lavra a ata. Obrigatória em toda sessão, qualquer que seja o desfecho.
+ *
+ * Devolve o erro de negócio em vez de lançá-lo: exceção lançada de Server
+ * Action chega à tela, em produção, como "Não foi possível abrir esta tela" e
+ * um código — o operador não fica sabendo o que falta (relato do cliente em
+ * 09/12/2026, quando passou a ser exigido o registro do conciliador).
+ */
+export async function gerarAta(
+  _anterior: EstadoDeFormulario,
+  entrada: FormData
+): Promise<EstadoDeFormulario> {
   const usuario = await exigirAcessoCompleto();
   const atoId = String(entrada.get("atoId") ?? "");
-  if (!atoId) throw new ErroDeNegocio("Procedimento não informado.");
+  if (!atoId) return { erro: "Procedimento não informado." };
 
+  try {
+    await lavrarAta(atoId, usuario.id);
+  } catch (erro) {
+    if (erro instanceof ErroDeNegocio) return { erro: erro.message };
+    throw erro;
+  }
+
+  revalidatePath(`/atos/${atoId}`);
+  return { aviso: "Ata lavrada." };
+}
+
+/** O trabalho de gerarAta(); lança ErroDeNegocio quando a ata não pode sair. */
+async function lavrarAta(atoId: string, usuarioId: string) {
   await exigirAcessoAoAto(atoId, db);
 
   const ato = await carregarParaAta(atoId);
@@ -589,7 +612,7 @@ export async function gerarAta(entrada: FormData): Promise<void> {
   }
   const desfechoRegistrado = ato.desfecho!;
 
-  const { codigo } = await emitirAta(ato, usuario.id, async (tx, codigo) => {
+  const { codigo } = await emitirAta(ato, usuarioId, async (tx, codigo) => {
     await tx.ato.update({
       where: { id: atoId },
       data: { status: STATUS_DO_DESFECHO[desfechoRegistrado] },
@@ -599,21 +622,19 @@ export async function gerarAta(entrada: FormData): Promise<void> {
         atoId,
         tipo: TipoEvento.ATA_GERADA,
         descricao: `Ata de Sessão lavrada sob o código ${codigo}.`,
-        usuarioId: usuario.id,
+        usuarioId,
         metadados: { codigo, desfecho: desfechoRegistrado },
       },
     });
   });
 
   await registrarAuditoria({
-    usuarioId: usuario.id,
+    usuarioId,
     acao: "GEROU_DOCUMENTO",
     entidade: "Documento",
     entidadeId: codigo,
     metadados: { atoId, tipo: TipoDocumento.ATA },
   });
-
-  revalidatePath(`/atos/${atoId}`);
 }
 
 const retificacao = z.object({

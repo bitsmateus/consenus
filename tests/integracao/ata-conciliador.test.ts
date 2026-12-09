@@ -88,14 +88,18 @@ afterAll(async () => {
 describe("lavrar a ata exige Conciliador vinculado, com número de registro", () => {
   it("sem Conciliador: recusa, e a ata não é emitida", async () => {
     const atoId = await sessaoRealizada(false);
-    await expect(gerarAta(formulario(atoId))).rejects.toThrow(/Vincule o Conciliador/);
+    const resposta = await gerarAta({}, formulario(atoId));
+    expect(resposta.erro).toMatch(/Vincule o Conciliador/);
     expect(emitirDocumento).not.toHaveBeenCalled();
   });
 
-  it("Conciliador sem número de registro no cadastro: recusa, dizendo quem é", async () => {
+  it("Conciliador sem número de registro no cadastro: devolve o motivo à tela, dizendo quem é", async () => {
+    // devolve, não lança: exceção de Server Action vira "Não foi possível abrir
+    // esta tela" em produção, sem o motivo (relato do cliente em 09/12/2026)
     await db.pessoa.update({ where: { id: conciliadorId }, data: { registroConciliador: null } });
     const atoId = await sessaoRealizada(true);
-    await expect(gerarAta(formulario(atoId))).rejects.toThrow(
+    const resposta = await gerarAta({}, formulario(atoId));
+    expect(resposta.erro).toMatch(
       new RegExp(`Informe o número de registro do Conciliador \\(Conciliador ${MARCA}\\)`)
     );
     expect(emitirDocumento).not.toHaveBeenCalled();
@@ -109,7 +113,7 @@ describe("lavrar a ata exige Conciliador vinculado, com número de registro", ()
       return { codigo: "CO-AT-TESTE" };
     });
     const atoId = await sessaoRealizada(true);
-    await gerarAta(formulario(atoId));
+    expect(await gerarAta({}, formulario(atoId))).toEqual({ aviso: "Ata lavrada." });
     expect(emitirDocumento).toHaveBeenCalledTimes(1);
     expect(html).toContain(`Conciliador ${MARCA}`);
     expect(html).toContain("Registro nº CNJ 12.345");
