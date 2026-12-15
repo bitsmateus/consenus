@@ -1,6 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TipoDocumento } from "@prisma/client";
 import {
+  baixarComprovante,
   canaisPossiveis,
+  canalDaCarta,
+  exigirContatoDoCanal,
+  provaDeEntrega,
   montarCorpo,
   ORIENTACAO_PRESENCIAL,
   montarVariaveisDoConvite,
@@ -174,5 +179,127 @@ describe("variáveis do template de WhatsApp da carta-convite", () => {
       linkDaReuniao: "https://zoom.us/j/123",
     });
     expect(variaveis.LINK_REUNIAO).toBe("https://zoom.us/j/123");
+  });
+});
+
+describe("canal da Carta-Convite (pedido do cliente em 12/2026)", () => {
+  it("ao Interessado Solicitante, somente WhatsApp; ao Convidado, somente e-mail", () => {
+    expect(canalDaCarta(TipoDocumento.CARTA_CONVITE_SOLICITANTE)).toBe("whatsapp");
+    expect(canalDaCarta(TipoDocumento.CARTA_CONVITE_CONVIDADO)).toBe("email");
+  });
+
+  it("outros documentos não têm canal fixo", () => {
+    expect(canalDaCarta(TipoDocumento.ATA)).toBeNull();
+    expect(canalDaCarta(TipoDocumento.TERMO_ACORDO)).toBeNull();
+  });
+
+  const base = {
+    assunto: "Carta-Convite — Procedimento 2026.0009",
+    conteudoHtml: "<p>Segue a Carta-Convite.</p>",
+    referencia: "envio-123",
+  };
+
+  it("carta ao Solicitante: só o bloco de WhatsApp, sem e-mail, mesmo havendo e-mail no cadastro", () => {
+    process.env.AR_ONLINE_TEMPLATE_WHATSAPP = "template-1";
+    const corpo = montarCorpo({ ...base, destinatario: PESSOA, canalUnico: "whatsapp" });
+    expect(corpo.to).toBeUndefined();
+    expect(corpo.whatsapp).toEqual({
+      number: "11999998888",
+      variables: { template: "template-1" },
+    });
+    // a AR Online exige estes três mesmo no envio só por WhatsApp
+    expect(corpo.nameTo).toBe(PESSOA.nome);
+    expect(corpo.subject).toBe(base.assunto);
+    expect(corpo.content).toBe(base.conteudoHtml);
+  });
+
+  it("carta ao Convidado: só e-mail, mesmo havendo celular e template", () => {
+    process.env.AR_ONLINE_TEMPLATE_WHATSAPP = "template-1";
+    const corpo = montarCorpo({ ...base, destinatario: PESSOA, canalUnico: "email" });
+    expect(corpo.to).toBe(PESSOA.email);
+    expect(corpo.whatsapp).toBeUndefined();
+  });
+
+  it("sem canal único, segue saindo pelos dois (aviso de cancelamento)", () => {
+    process.env.AR_ONLINE_TEMPLATE_WHATSAPP = "template-1";
+    const corpo = montarCorpo({ ...base, destinatario: PESSOA });
+    expect(corpo.to).toBe(PESSOA.email);
+    expect(corpo.whatsapp).toBeDefined();
+  });
+
+  it("Solicitante sem celular válido: recusa, em vez de cair no e-mail", () => {
+    process.env.AR_ONLINE_TEMPLATE_WHATSAPP = "template-1";
+    const semCelular = { ...PESSOA, telefone: "123" };
+    expect(() => exigirContatoDoCanal(semCelular, "whatsapp")).toThrow(/celular válido/);
+    expect(() =>
+      montarCorpo({ ...base, destinatario: semCelular, canalUnico: "whatsapp" })
+    ).toThrow(/somente por WhatsApp/);
+  });
+
+  it("Solicitante sem template de WhatsApp configurado: recusa", () => {
+    expect(() => exigirContatoDoCanal(PESSOA, "whatsapp")).toThrow(/template de WhatsApp/);
+  });
+
+  it("Convidado sem e-mail: recusa, em vez de cair no WhatsApp", () => {
+    process.env.AR_ONLINE_TEMPLATE_WHATSAPP = "template-1";
+    const semEmail = { ...PESSOA, email: null };
+    expect(() => exigirContatoDoCanal(semEmail, "email")).toThrow(/não tem e-mail/);
+  });
+});
+
+describe("prova de entrega", () => {
+  it("só WhatsApp: comprovante, porque a AR Online não emite laudo de WhatsApp", () => {
+    expect(provaDeEntrega(["whatsapp"])).toBe("comprovante");
+  });
+
+  it("com e-mail: laudo, como sempre foi", () => {
+    expect(provaDeEntrega(["email"])).toBe("laudo");
+    expect(provaDeEntrega(["email", "whatsapp"])).toBe("laudo");
+  });
+
+  it("envio antigo, sem canal gravado: laudo", () => {
+    expect(provaDeEntrega([])).toBe("laudo");
+  });
+});
+
+describe("download do comprovante", () => {
+  beforeEach(() => {
+    process.env.AR_ONLINE_TOKEN = "token-de-teste";
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.AR_ONLINE_TOKEN;
+  });
+
+  it("decodifica o PDF do campo content (base64), no caminho sending-proof", async () => {
+    const fetchSimulado = vi.fn(async (_url: string | URL | Request) =>
+      new Response(JSON.stringify({ content: Buffer.from("%PDF-comprovante").toString("base64") }))
+    );
+    vi.stubGlobal("fetch", fetchSimulado);
+
+    const pdf = await baixarComprovante("prot-1");
+    expect(pdf?.toString()).toBe("%PDF-comprovante");
+    expect(String(fetchSimulado.mock.calls[0]![0])).toMatch(/\/gw\/sending-proof\/prot-1$/);
+  });
+
+  it("404 é comprovante ainda não liberado, não erro", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            statusCode: 404,
+            message: "O comprovante consultado ainda não possui o status final para o Whatsapp",
+          }),
+          { status: 404 }
+        )
+      )
+    );
+    expect(await baixarComprovante("prot-1")).toBeNull();
+  });
+
+  it("outro erro da API sobe", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("erro", { status: 500 })));
+    await expect(baixarComprovante("prot-1")).rejects.toThrow(/500/);
   });
 });

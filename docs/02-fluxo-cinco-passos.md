@@ -85,3 +85,24 @@ Como o sistema trata:
 Quando a integração com o AR Digital existir (Etapa 2), ela preenche esse mesmo
 campo automaticamente — o valor dela não é poupar digitação, é trazer a data
 que o prazo exige.
+
+### Canal de cada Carta-Convite pela AR Online (12/2026)
+
+Pedido do cliente (Dr. Sergio, 12/2026):
+
+| Carta-Convite | Canal na AR Online | Prova de entrega arquivada |
+|---|---|---|
+| ao Interessado Solicitante | **somente WhatsApp** | comprovante de entrega (`COMPROVANTE_ENTREGA`) |
+| ao Interessado Convidado | **somente e-mail** | laudo de AR (`LAUDO_AR`) |
+
+- Sem celular válido (Solicitante) ou sem e-mail (Convidado), o envio é
+  recusado antes de ser registrado, com a orientação de completar o cadastro.
+- A AR Online não emite laudo de WhatsApp; a prova é o comprovante
+  (`GET /gw/sending-proof/{id}`), que ela só libera no status final do envio.
+- O webhook arquiva a prova sozinho quando a entrega é confirmada. Se o
+  comprovante ainda não estiver pronto, ele responde 503 e a AR Online
+  reenvia o aviso (15 min, 1 h, 3 h). Na tela do procedimento, cada envio sem
+  prova tem o botão **Buscar comprovante**, e o que já foi arquivado tem
+  **Baixar comprovante**.
+- Anexado à mão, o comprovante pode ser vinculado ao envio com a data de
+  recebimento, como o laudo, para recalcular o prazo da documentação.

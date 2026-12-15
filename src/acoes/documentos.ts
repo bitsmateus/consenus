@@ -9,7 +9,14 @@ import {
   TipoEvento,
 } from "@prisma/client";
 import { z } from "zod";
-import { envioAutomaticoAtivo, enviarNotificacao, montarVariaveisDoConvite } from "@/lib/ar-online";
+import {
+  canalDaCarta,
+  envioAutomaticoAtivo,
+  enviarNotificacao,
+  exigirContatoDoCanal,
+  montarVariaveisDoConvite,
+} from "@/lib/ar-online";
+import { arquivarProvaDeEntrega } from "@/lib/prova-de-entrega";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { configuracaoDoSistema } from "@/lib/configuracao";
 import { db } from "@/lib/db";
@@ -148,6 +155,7 @@ const anexo = z.object({
   tipo: z.enum([
     TipoDocumento.DOCUMENTO_DA_PARTE,
     TipoDocumento.LAUDO_AR,
+    TipoDocumento.COMPROVANTE_ENTREGA,
     TipoDocumento.DOCUMENTO_ASSINADO,
     TipoDocumento.OUTRO,
   ]),
@@ -330,6 +338,20 @@ export async function registrarEnvio(
       throw new SemPermissao("Seu perfil de operador não tem permissão para esta ação.");
     }
 
+    // AR digital pela integração: cada Carta-Convite tem canal único (ao
+    // Solicitante só WhatsApp, ao Convidado só e-mail). Confere o contato
+    // antes de registrar, para não deixar um envio que nunca vai sair.
+    const canalUnico = canalDaCarta(documento.tipo);
+    const pelaIntegracao = canal === CanalEnvio.AR_DIGITAL && envioAutomaticoAtivo();
+    if (pelaIntegracao && canalUnico) {
+      const destinatario = await db.pessoa.findUnique({
+        where: { id: destinatarioId },
+        select: { nome: true, email: true, telefone: true },
+      });
+      if (!destinatario) throw new ErroDeNegocio("Destinatário não encontrado.");
+      exigirContatoDoCanal(destinatario, canalUnico);
+    }
+
     const registro = await db.envio.create({
       data: {
         atoId,
@@ -343,7 +365,7 @@ export async function registrarEnvio(
 
     // Canal AR digital com a integração ligada: dispara de verdade, em vez de
     // só anotar que alguém enviou por fora.
-    if (canal === CanalEnvio.AR_DIGITAL && envioAutomaticoAtivo()) {
+    if (pelaIntegracao) {
       await dispararPelaArOnline(registro.id, atoId, documentoId, destinatarioId);
     }
     const eventoDeEnvio =
@@ -396,10 +418,16 @@ export async function vincularLaudo(entrada: FormData): Promise<void> {
   const recebidoEm = interpretarDataDeCiencia(dataInformada);
 
   const laudo = await db.documento.findFirst({
-    where: { id: laudoId, atoId, tipo: TipoDocumento.LAUDO_AR },
+    where: {
+      id: laudoId,
+      atoId,
+      tipo: { in: [TipoDocumento.LAUDO_AR, TipoDocumento.COMPROVANTE_ENTREGA] },
+    },
     select: { id: true, nomeArquivo: true },
   });
-  if (!laudo) throw new ErroDeNegocio("Laudo de AR não encontrado neste procedimento.");
+  if (!laudo) {
+    throw new ErroDeNegocio("Laudo ou comprovante de entrega não encontrado neste procedimento.");
+  }
 
   const envio = await db.envio.findFirst({
     where: { id: envioId, atoId },
@@ -442,7 +470,7 @@ export async function vincularLaudo(entrada: FormData): Promise<void> {
       data: {
         atoId,
         tipo: TipoEvento.OBSERVACAO,
-        descricao: `Laudo de AR anexado ao envio: ${laudo.nomeArquivo}.`,
+        descricao: `Prova de entrega anexada ao envio: ${laudo.nomeArquivo}.`,
         usuarioId: usuario.id,
       },
     });
@@ -534,6 +562,7 @@ async function dispararPelaArOnline(
         `<p>O documento em anexo traz a data, o horário e a modalidade da Sessão ` +
         `Privada de Conciliação.</p>`,
       referencia: envioId,
+      canalUnico: canalDaCarta(documento.tipo) ?? undefined,
       anexo: {
         nome: documento.nomeArquivo,
         conteudo: await baixarArquivo(documento.chaveStorage),
@@ -553,14 +582,14 @@ async function dispararPelaArOnline(
 
     await db.envio.update({
       where: { id: envioId },
-      data: { protocoloExterno: protocolo },
+      data: { protocoloExterno: protocolo, canaisExternos: canais },
     });
 
     await db.eventoAto.create({
       data: {
         atoId,
         tipo: TipoEvento.OBSERVACAO,
-        descricao: `Enviado pela AR Online (${canais.join(" e ")}), protocolo ${protocolo}.`,
+        descricao: `Enviado pela AR Online (${canais.map(nomeDoCanal).join(" e ")}), protocolo ${protocolo}.`,
       },
     });
   } catch (erro) {
@@ -571,8 +600,87 @@ async function dispararPelaArOnline(
         atoId,
         tipo: TipoEvento.OBSERVACAO,
         descricao:
-          "O disparo automático pela AR Online falhou. O envio segue registrado; confirme por fora e anexe o laudo quando chegar.",
+          "O disparo automático pela AR Online falhou. O envio segue registrado; confirme por fora e anexe o laudo ou o comprovante de entrega quando chegar.",
       },
     });
+  }
+}
+
+function nomeDoCanal(canal: string): string {
+  return canal === "whatsapp" ? "WhatsApp" : canal === "email" ? "e-mail" : canal;
+}
+
+const buscaDeComprovante = z.object({
+  atoId: z.string().min(1),
+  envioId: z.string().min(1),
+});
+/**
+ * Busca na AR Online a prova de entrega de um envio e arquiva no procedimento.
+ *
+ * O webhook já faz isso sozinho quando a AR Online avisa a entrega. O botão é
+ * para quando o aviso não veio, ou veio antes de o comprovante ficar pronto —
+ * a AR Online só libera o comprovante no status final do envio.
+ */
+export async function buscarProvaDeEntrega(
+  _anterior: EstadoDeFormulario,
+  entrada: FormData
+): Promise<EstadoDeFormulario> {
+  const analise = buscaDeComprovante.safeParse(Object.fromEntries(entrada));
+  if (!analise.success) return { erro: "Dados inválidos." };
+  const usuario = await exigirEquipe();
+  const { atoId, envioId } = analise.data;
+  try {
+    await exigirAcessoAoAto(atoId, db);
+    if (!envioAutomaticoAtivo()) {
+      throw new ErroDeNegocio("A integração de AR digital não está configurada neste ambiente.");
+    }
+    const envio = await db.envio.findFirst({
+      where: { id: envioId, atoId },
+      select: {
+        id: true,
+        atoId: true,
+        protocoloExterno: true,
+        canaisExternos: true,
+        comprovanteId: true,
+      },
+    });
+    if (!envio) throw new ErroDeNegocio("Envio não encontrado neste procedimento.");
+    if (envio.comprovanteId) return { aviso: "A prova de entrega já está arquivada." };
+    if (!envio.protocoloExterno) {
+      throw new ErroDeNegocio(
+        "Este envio não saiu pela AR Online. Anexe o laudo ou o comprovante manualmente."
+      );
+    }
+
+    let resultado: "arquivado" | "indisponivel";
+    try {
+      resultado = await arquivarProvaDeEntrega(
+        { ...envio, protocoloExterno: envio.protocoloExterno },
+        usuario.id
+      );
+    } catch (erro) {
+      console.error("[ar-online] falha ao buscar a prova de entrega", envioId, erro);
+      throw new ErroDeNegocio(
+        "Não foi possível consultar a AR Online agora. Tente de novo em alguns minutos."
+      );
+    }
+    if (resultado === "indisponivel") {
+      return {
+        erro: "A AR Online ainda não liberou o comprovante: ele só sai depois que o envio chega ao status final. Tente mais tarde.",
+      };
+    }
+
+    await registrarAuditoria({
+      usuarioId: usuario.id,
+      acao: "ALTEROU_ATO",
+      entidade: "Envio",
+      entidadeId: envioId,
+      metadados: { atoId, origem: "buscar-prova-de-entrega" },
+    });
+    revalidatePath(`/atos/${atoId}`);
+    return { aviso: "Prova de entrega arquivada no procedimento." };
+  } catch (erro) {
+    if (erro instanceof ErroDeNegocio) return { erro: erro.message };
+    throw erro;
   }
 }

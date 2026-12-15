@@ -6,7 +6,7 @@ import { Campo } from "@/components/ui/campo";
 import { Selecao } from "@/components/ui/selecao";
 import { formatarTamanho } from "@/lib/mime";
 import { formatarDataHora } from "@/lib/formato";
-import { FormularioDeAnexo, FormularioDeEnvio } from "./documentos";
+import { BuscarProvaDeEntrega, FormularioDeAnexo, FormularioDeEnvio } from "./documentos";
 import { Assinatura, type AssinaturaDoDocumento } from "./assinatura";
 import { ObservacaoDoDocumento } from "./observacao-do-documento";
 
@@ -17,11 +17,17 @@ export const ROTULO_TIPO: Record<TipoDocumento, string> = {
   TERMO_ACORDO: "Termo de Acordo",
   DOCUMENTO_DA_PARTE: "Documento do Interessado",
   LAUDO_AR: "Laudo de AR",
+  COMPROVANTE_ENTREGA: "Comprovante de entrega",
   DOCUMENTO_ASSINADO: "Documento assinado",
   OUTRO: "Outro",
 };
 
 const ROTULO_CANAL = { AR_DIGITAL: "AR digital", EMAIL: "E-mail", ENTREGA_MANUAL: "Entrega manual" };
+
+/** Canais em que a AR Online disparou, como o operador lê: "WhatsApp", "e-mail". */
+function canaisDaArOnline(canais: string[]): string {
+  return canais.map((c) => (c === "whatsapp" ? "WhatsApp" : c === "email" ? "e-mail" : c)).join(" e ");
+}
 
 type Documento = {
   id: string;
@@ -47,6 +53,9 @@ type Envio = {
   canal: keyof typeof ROTULO_CANAL;
   status: string;
   enviadoEm: Date | null;
+  protocoloExterno: string | null;
+  statusExterno: string | null;
+  canaisExternos: string[];
   documento: { id: string; codigoVerificacao: string | null; nomeArquivo: string };
   destinatario: { nome: string };
   comprovante: { id: string; nomeArquivo: string } | null;
@@ -59,6 +68,7 @@ export function SecaoDeDocumentos({
   interessados,
   equipe,
   assinaturaAtiva,
+  arDigitalAtiva,
 }: {
   atoId: string;
   documentos: Documento[];
@@ -66,9 +76,12 @@ export function SecaoDeDocumentos({
   interessados: { id: string; nome: string }[];
   equipe: boolean;
   assinaturaAtiva: boolean;
+  arDigitalAtiva: boolean;
 }) {
   const emitidos = documentos.filter((d) => d.emitidoPelaCamara);
-  const laudos = documentos.filter((d) => d.tipo === TipoDocumento.LAUDO_AR);
+  const laudos = documentos.filter(
+    (d) => d.tipo === TipoDocumento.LAUDO_AR || d.tipo === TipoDocumento.COMPROVANTE_ENTREGA
+  );
   const enviosSemLaudo = envios.filter((e) => !e.comprovante);
 
   return (
@@ -144,19 +157,38 @@ export function SecaoDeDocumentos({
             {envios.map((envio) => (
               <li
                 key={envio.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-carvao-100 bg-white px-4 py-3 text-xs"
+                className="rounded-lg border border-carvao-100 bg-white px-4 py-3 text-xs"
               >
-                <span className="text-carvao-700">
-                  {envio.documento.codigoVerificacao ?? envio.documento.nomeArquivo} →{" "}
-                  {envio.destinatario.nome}
-                </span>
-                <span className="text-carvao-300">
-                  {ROTULO_CANAL[envio.canal]} · {formatarDataHora(envio.enviadoEm)}
-                </span>
-                {envio.comprovante ? (
-                  <Etiqueta tom="sucesso">Laudo anexado</Etiqueta>
-                ) : (
-                  <Etiqueta tom="atencao">Sem laudo</Etiqueta>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-carvao-700">
+                    {envio.documento.codigoVerificacao ?? envio.documento.nomeArquivo} →{" "}
+                    {envio.destinatario.nome}
+                  </span>
+                  <span className="text-carvao-300">
+                    {ROTULO_CANAL[envio.canal]}
+                    {envio.canaisExternos.length > 0 && ` (${canaisDaArOnline(envio.canaisExternos)})`}{" "}
+                    · {formatarDataHora(envio.enviadoEm)}
+                  </span>
+                  {envio.comprovante ? (
+                    <a
+                      href={`/api/documentos/${envio.comprovante.id}/download`}
+                      className="rounded-md border border-sucesso px-3 py-1.5 text-[11px] font-medium text-sucesso hover:bg-sucesso-bg"
+                    >
+                      Baixar comprovante
+                    </a>
+                  ) : (
+                    <Etiqueta tom="atencao">Sem comprovante</Etiqueta>
+                  )}
+                </div>
+                {envio.statusExterno && (
+                  <p className="mt-1 text-[11px] text-carvao-500">
+                    AR Online: {envio.statusExterno}
+                  </p>
+                )}
+                {equipe && arDigitalAtiva && !envio.comprovante && envio.protocoloExterno && (
+                  <div className="mt-2">
+                    <BuscarProvaDeEntrega atoId={atoId} envioId={envio.id} />
+                  </div>
                 )}
               </li>
             ))}
@@ -176,6 +208,7 @@ export function SecaoDeDocumentos({
                 rotulo: `${d.codigoVerificacao ?? d.nomeArquivo} — ${ROTULO_TIPO[d.tipo]}`,
               }))}
               destinatarios={interessados.map((p) => ({ valor: p.id, rotulo: p.nome }))}
+              arDigitalAtiva={arDigitalAtiva}
             />
           )}
 
@@ -192,7 +225,7 @@ export function SecaoDeDocumentos({
                   }))}
                 />
                 <Selecao
-                  rotulo="Laudo de AR"
+                  rotulo="Laudo ou comprovante"
                   name="laudoId"
                   opcoes={laudos.map((l) => ({ valor: l.id, rotulo: l.nomeArquivo }))}
                 />
@@ -201,7 +234,7 @@ export function SecaoDeDocumentos({
               {/* A carta conta os 15 dias do RECEBIMENTO, não da emissão. Esta
                   data vem impressa no laudo e é o que torna o prazo definitivo. */}
               <Campo
-                rotulo="Data de recebimento (consta no laudo)"
+                rotulo="Data de recebimento (consta no laudo ou comprovante)"
                 name="dataCiencia"
                 type="date"
                 max={new Date().toISOString().slice(0, 10)}
@@ -209,7 +242,7 @@ export function SecaoDeDocumentos({
                 required
               />
               <Botao type="submit" variante="secundario">
-                Vincular laudo ao envio
+                Vincular ao envio
               </Botao>
             </form>
           )}

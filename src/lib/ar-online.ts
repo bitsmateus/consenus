@@ -26,6 +26,7 @@
  * segue inteiro, com o envio manual de sempre.
  */
 import { timingSafeEqual } from "node:crypto";
+import { TipoDocumento } from "@prisma/client";
 import { ErroDeNegocio } from "./erros";
 
 const BASE = process.env.AR_ONLINE_BASE_URL || "https://api.ar-online.com.br";
@@ -95,6 +96,51 @@ export function canaisPossiveis(
   return canais;
 }
 
+/**
+ * Canal da AR Online por Carta-Convite. Pedido do cliente em 12/2026:
+ *
+ *   - Carta ao Interessado Solicitante: **somente WhatsApp**;
+ *   - Carta ao Interessado Convidado: **somente e-mail**.
+ *
+ * Antes as duas saíam pelos dois canais ao mesmo tempo. Qualquer outro
+ * documento devolve null: segue o comportamento de sempre, todos os canais
+ * que o cadastro permite (é o caso do aviso de cancelamento).
+ */
+export function canalDaCarta(tipo: TipoDocumento): "whatsapp" | "email" | null {
+  if (tipo === TipoDocumento.CARTA_CONVITE_SOLICITANTE) return "whatsapp";
+  if (tipo === TipoDocumento.CARTA_CONVITE_CONVIDADO) return "email";
+  return null;
+}
+
+/**
+ * Confere, antes de registrar o envio, se o destinatário tem o contato que o
+ * canal exige. Falhar aqui, com mensagem clara, é melhor que registrar um
+ * envio que nunca vai sair.
+ */
+export function exigirContatoDoCanal(
+  destinatario: Destinatario,
+  canal: "whatsapp" | "email",
+  templateWhatsapp: string | undefined = process.env.AR_ONLINE_TEMPLATE_WHATSAPP
+): void {
+  if (canal === "email" && !destinatario.email) {
+    throw new ErroDeNegocio(
+      `A Carta-Convite ao Interessado Convidado sai somente por e-mail, e ${destinatario.nome} não tem e-mail cadastrado. Complete o cadastro antes de enviar.`
+    );
+  }
+  if (canal === "whatsapp") {
+    if (!templateWhatsapp) {
+      throw new ErroDeNegocio(
+        "A Carta-Convite ao Interessado Solicitante sai somente por WhatsApp, e o template de WhatsApp da AR Online não está configurado neste ambiente."
+      );
+    }
+    if (!normalizarTelefone(destinatario.telefone)) {
+      throw new ErroDeNegocio(
+        `A Carta-Convite ao Interessado Solicitante sai somente por WhatsApp, e ${destinatario.nome} não tem celular válido cadastrado. Complete o cadastro antes de enviar.`
+      );
+    }
+  }
+}
+
 export type PedidoDeEnvio = {
   destinatario: Destinatario;
   assunto: string;
@@ -110,11 +156,32 @@ export type PedidoDeEnvio = {
    * (AR_ONLINE_TEMPLATE_WHATSAPP). Vazio = envio só por e-mail.
    */
   templateWhatsapp?: string;
+  /**
+   * Restringe o envio a um canal só (ver canalDaCarta). Ausente = todos os
+   * canais que o cadastro permite.
+   */
+  canalUnico?: "whatsapp" | "email";
 };
 
 /** "" = sem WhatsApp. Não devolve undefined, que cairia no padrão de canaisPossiveis. */
 function templateDoPedido(pedido: PedidoDeEnvio): string {
   return pedido.templateWhatsapp ?? process.env.AR_ONLINE_TEMPLATE_WHATSAPP ?? "";
+}
+
+/** Canais em que este pedido vai sair, já com a restrição de canal único. */
+function canaisDoPedido(pedido: PedidoDeEnvio): CanalArOnline[] {
+  const template = templateDoPedido(pedido);
+  if (pedido.canalUnico) {
+    exigirContatoDoCanal(pedido.destinatario, pedido.canalUnico, template);
+    return [pedido.canalUnico];
+  }
+  const canais = canaisPossiveis(pedido.destinatario, template);
+  if (canais.length === 0) {
+    throw new ErroDeNegocio(
+      "O destinatário não tem e-mail nem telefone cadastrado para o envio por AR digital."
+    );
+  }
+  return canais;
 }
 
 /**
@@ -160,13 +227,10 @@ export function montarVariaveisDoConvite(dados: {
  */
 export function montarCorpo(pedido: PedidoDeEnvio): Record<string, unknown> {
   const template = templateDoPedido(pedido);
-  const canais = canaisPossiveis(pedido.destinatario, template);
-  if (canais.length === 0) {
-    throw new ErroDeNegocio(
-      "O destinatário não tem e-mail nem telefone cadastrado para o envio por AR digital."
-    );
-  }
+  const canais = canaisDoPedido(pedido);
 
+  // nameTo, subject e content são obrigatórios mesmo no envio só por
+  // WhatsApp; o `to` é que só entra quando há e-mail (docs da AR Online)
   const corpo: Record<string, unknown> = {
     nameTo: pedido.destinatario.nome,
     subject: pedido.assunto,
@@ -216,7 +280,7 @@ export async function enviarNotificacao(pedido: PedidoDeEnvio): Promise<{
   protocolo: string;
   canais: CanalArOnline[];
 }> {
-  const canais = canaisPossiveis(pedido.destinatario, templateDoPedido(pedido));
+  const canais = canaisDoPedido(pedido);
   const resposta = await chamar("/gw/email", "POST", montarCorpo(pedido));
   const texto = await resposta.text();
 
@@ -237,6 +301,38 @@ export async function enviarNotificacao(pedido: PedidoDeEnvio): Promise<{
 export async function baixarLaudo(protocolo: string): Promise<Buffer> {
   const resposta = await chamar(`/gw/email/laudo/${encodeURIComponent(protocolo)}`, "GET");
   return Buffer.from(await resposta.arrayBuffer());
+}
+
+/**
+ * Comprovante de entrega do envio, em PDF. É a prova de entrega do WhatsApp,
+ * que não tem laudo (o laudo só existe para e-mail).
+ *
+ * Vem em JSON, `{ "content": "<PDF em base64>" }` — o contrário do laudo.
+ * Devolve null enquanto a AR Online não liberou: ela responde 404 até o envio
+ * chegar ao status final em todos os canais usados.
+ */
+export async function baixarComprovante(protocolo: string): Promise<Buffer | null> {
+  try {
+    const resposta = await chamar(`/gw/sending-proof/${encodeURIComponent(protocolo)}`, "GET");
+    const dados = JSON.parse(await resposta.text()) as { content?: string };
+    if (!dados.content) return null;
+    return Buffer.from(dados.content, "base64");
+  } catch (erro) {
+    if (erro instanceof ErroDaArOnline && erro.status === 404) return null;
+    throw erro;
+  }
+}
+
+/**
+ * Qual prova de entrega buscar para o envio: o laudo, quando houve e-mail;
+ * o comprovante, quando saiu só por WhatsApp.
+ *
+ * Envio sem canal gravado é anterior a 12/2026, quando todo envio levava
+ * e-mail: segue com o laudo, como sempre foi.
+ */
+export function provaDeEntrega(canais: string[]): "laudo" | "comprovante" {
+  if (canais.length > 0 && !canais.includes("email")) return "comprovante";
+  return "laudo";
 }
 
 /** Situação atual do envio num canal. Usado quando o webhook não chegou. */

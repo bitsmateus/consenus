@@ -21,6 +21,7 @@ const ROTULO: Record<TipoDocumento, string> = {
   TERMO_ACORDO: "Termo de Acordo",
   DOCUMENTO_DA_PARTE: "Documento do Interessado",
   LAUDO_AR: "Laudo de AR",
+  COMPROVANTE_ENTREGA: "Comprovante de entrega",
   DOCUMENTO_ASSINADO: "Documento assinado",
   OUTRO: "Outro",
 };

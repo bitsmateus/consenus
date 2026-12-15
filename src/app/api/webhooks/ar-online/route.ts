@@ -17,11 +17,10 @@
  * O timeout deles é de 15 segundos.
  */
 import { NextResponse } from "next/server";
-import { StatusEnvio, TipoDocumento, TipoEvento } from "@prisma/client";
-import { avisoAutentico, baixarLaudo, statusIndicaEntrega } from "@/lib/ar-online";
-import { registrarAuditoria } from "@/lib/auditoria";
+import { StatusEnvio, TipoEvento } from "@prisma/client";
+import { avisoAutentico, statusIndicaEntrega } from "@/lib/ar-online";
 import { db } from "@/lib/db";
-import { calcularHash, enviarArquivo, montarChave } from "@/lib/storage";
+import { arquivarProvaDeEntrega } from "@/lib/prova-de-entrega";
 
 /** O aviso vem em duas versões; as duas trazem o id e uma descrição de status. */
 type Aviso = {
@@ -50,7 +49,14 @@ export async function POST(requisicao: Request) {
 
   const envio = await db.envio.findUnique({
     where: { protocoloExterno: protocolo },
-    select: { id: true, atoId: true, entregueEm: true, comprovanteId: true },
+    select: {
+      id: true,
+      atoId: true,
+      entregueEm: true,
+      comprovanteId: true,
+      protocoloExterno: true,
+      canaisExternos: true,
+    },
   });
 
   // protocolo desconhecido não é erro nosso: a conta da AR Online pode ser
@@ -86,61 +92,25 @@ export async function POST(requisicao: Request) {
     },
   });
 
-  // Entregue e ainda sem laudo arquivado: busca na API e guarda no procedimento.
-  // É este arquivo que o docs/02 manda anexar ao ato.
+  // Entregue e ainda sem prova arquivada: busca na API e guarda no
+  // procedimento — o laudo, se houve e-mail; o comprovante, se foi só WhatsApp.
   if (entregue && !envio.comprovanteId) {
     try {
-      await arquivarLaudo(envio.id, envio.atoId, protocolo);
+      const resultado = await arquivarProvaDeEntrega(
+        { ...envio, protocoloExterno: protocolo },
+        null
+      );
+      if (resultado === "indisponivel") {
+        // o comprovante só sai no status final; 5xx faz a AR Online reenviar
+        // o aviso mais tarde (15 min, 1 h, 3 h), e aí ele já está pronto
+        return NextResponse.json({ erro: "comprovante ainda não liberado" }, { status: 503 });
+      }
     } catch (erro) {
-      console.error("[ar-online] falha ao arquivar o laudo", protocolo, erro);
-      // 5xx: a AR Online reenvia e o laudo acaba arquivado sozinho
-      return NextResponse.json({ erro: "falha ao arquivar o laudo" }, { status: 502 });
+      console.error("[ar-online] falha ao arquivar a prova de entrega", protocolo, erro);
+      // 5xx: a AR Online reenvia e a prova acaba arquivada sozinha
+      return NextResponse.json({ erro: "falha ao arquivar a prova de entrega" }, { status: 502 });
     }
   }
 
   return NextResponse.json({ ok: true });
-}
-
-async function arquivarLaudo(envioId: string, atoId: string, protocolo: string): Promise<void> {
-  const pdf = await baixarLaudo(protocolo);
-
-  const nomeArquivo = `laudo-ar-${protocolo}.pdf`;
-  const chave = montarChave(atoId, TipoDocumento.LAUDO_AR, nomeArquivo);
-
-  await enviarArquivo({ chave, conteudo: pdf, mimeType: "application/pdf" });
-
-  const documento = await db.documento.create({
-    data: {
-      atoId,
-      tipo: TipoDocumento.LAUDO_AR,
-      nomeArquivo,
-      chaveStorage: chave,
-      mimeType: "application/pdf",
-      tamanhoBytes: pdf.length,
-      hashSha256: calcularHash(pdf),
-      emitidoPelaCamara: false,
-    },
-  });
-
-  await db.envio.update({
-    where: { id: envioId },
-    data: { comprovanteId: documento.id },
-  });
-
-  await db.eventoAto.create({
-    data: {
-      atoId,
-      tipo: TipoEvento.DOCUMENTO_RECEBIDO,
-      descricao: "Laudo de AR arquivado automaticamente pela AR Online.",
-    },
-  });
-
-  await registrarAuditoria({
-    usuarioId: null,
-    acao: "ARQUIVOU_ASSINADO",
-    entidade: "Documento",
-    entidadeId: documento.id,
-    metadados: { origem: "ar-online", protocolo },
-    semIdentificacao: true,
-  });
 }

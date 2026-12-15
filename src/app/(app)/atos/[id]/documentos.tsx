@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { CanalEnvio, TipoDocumento } from "@prisma/client";
 import {
   anexarDocumento,
+  buscarProvaDeEntrega,
   registrarEnvio,
   type EstadoDeFormulario,
 } from "@/acoes/documentos";
@@ -15,6 +16,7 @@ import { EXTENSOES_ACEITAS } from "@/lib/mime";
 const TIPOS_DE_ANEXO = [
   { valor: TipoDocumento.DOCUMENTO_DA_PARTE, rotulo: "Documento do Interessado" },
   { valor: TipoDocumento.LAUDO_AR, rotulo: "Laudo de AR" },
+  { valor: TipoDocumento.COMPROVANTE_ENTREGA, rotulo: "Comprovante de entrega" },
   { valor: TipoDocumento.DOCUMENTO_ASSINADO, rotulo: "Documento assinado" },
   { valor: TipoDocumento.OUTRO, rotulo: "Outro" },
 ];
@@ -83,10 +85,12 @@ export function FormularioDeEnvio({
   atoId,
   documentos,
   destinatarios,
+  arDigitalAtiva,
 }: {
   atoId: string;
   documentos: { valor: string; rotulo: string }[];
   destinatarios: { valor: string; rotulo: string }[];
+  arDigitalAtiva: boolean;
 }) {
   const [estado, acao, pendente] = useActionState<EstadoDeFormulario, FormData>(
     registrarEnvio,
@@ -124,9 +128,49 @@ export function FormularioDeEnvio({
         />
       </div>
 
+      {arDigitalAtiva && (
+        <p className="mb-3 text-[11px] text-carvao-500">
+          Pelo AR digital, a Carta-Convite ao Interessado Solicitante sai somente por WhatsApp,
+          e a ao Interessado Convidado, somente por e-mail. O comprovante de entrega é arquivado
+          no procedimento quando a AR Online confirma a entrega.
+        </p>
+      )}
+
       <Botao type="submit" variante="secundario" carregando={pendente}>
         Registrar envio
       </Botao>
+    </form>
+  );
+}
+
+/**
+ * Busca na AR Online a prova de entrega de um envio que ainda não tem — para
+ * quando o aviso de entrega não chegou ou veio antes de o comprovante ficar
+ * pronto.
+ */
+export function BuscarProvaDeEntrega({ atoId, envioId }: { atoId: string; envioId: string }) {
+  const [estado, acao, pendente] = useActionState<EstadoDeFormulario, FormData>(
+    buscarProvaDeEntrega,
+    {}
+  );
+
+  return (
+    <form action={acao} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="atoId" value={atoId} />
+      <input type="hidden" name="envioId" value={envioId} />
+      <button
+        type="submit"
+        disabled={pendente}
+        className="rounded-md border border-carvao-100 px-3 py-1.5 text-[11px] font-medium text-grafite-700 hover:border-dourado-600 disabled:opacity-60"
+      >
+        {pendente ? "Consultando…" : "Buscar comprovante"}
+      </button>
+      {estado.erro && (
+        <span role="alert" className="text-[11px] text-erro">
+          {estado.erro}
+        </span>
+      )}
+      {estado.aviso && <span className="text-[11px] text-sucesso">{estado.aviso}</span>}
     </form>
   );
 }

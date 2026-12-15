@@ -26,6 +26,7 @@ import { ObservacoesDoProcedimento } from "./observacoes-do-procedimento";
 import { FormularioDeVinculo } from "./vinculos";
 import { SecaoDeDocumentos } from "./secao-documentos";
 import { assinaturaEletronicaAtiva, zapsignLigada } from "@/lib/provedor-de-assinatura";
+import { envioAutomaticoAtivo } from "@/lib/ar-online";
 import { podeReenviarPelaZapSign } from "@/lib/reenvio-de-assinatura";
 import { SecaoDeFluxo } from "./secao-fluxo";
 import { AgendaDoProcedimento } from "./agenda";
@@ -245,6 +246,7 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
               interessados={interessados.map((p) => ({ id: p.pessoa.id, nome: p.pessoa.nome }))}
               equipe={equipe}
               assinaturaAtiva={assinaturaEletronicaAtiva()}
+              arDigitalAtiva={envioAutomaticoAtivo()}
             />
 
             {/* ---------------------------------------------- linha do tempo */}

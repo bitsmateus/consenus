@@ -335,6 +335,10 @@ enum TipoDocumento {
   // ---- recebidos ou anexados, sem código próprio ----
   DOCUMENTO_DA_PARTE
   LAUDO_AR
+  /// Comprovante de entrega da AR Online (/gw/sending-proof). É a prova de
+  /// entrega do envio por WhatsApp, que não tem laudo — o laudo só existe para
+  /// e-mail. Pedido do cliente em 12/2026.
+  COMPROVANTE_ENTREGA
   DOCUMENTO_ASSINADO
   OUTRO
 
@@ -421,10 +425,14 @@ model Envio {
   protocoloExterno String? @unique
   /// última descrição de status recebida da AR Online, como ela escreve
   statusExterno    String?
+  /// canais em que a AR Online disparou ("email", "whatsapp"). Vazio nos
+  /// envios anteriores a 12/2026 e nos que não saíram pela integração.
+  canaisExternos   String[] @default([])
   enviadoEm  DateTime?   @db.Timestamptz(3)
   entregueEm DateTime?   @db.Timestamptz(3)
 
-  // laudo de AR arquivado como documento
+  // prova de entrega arquivada como documento: o laudo de AR (e-mail) ou o
+  // comprovante de entrega da AR Online (WhatsApp)
   comprovanteId String?
   comprovante   Documento? @relation("ComprovanteDoEnvio", fields: [comprovanteId], references: [id])
 
