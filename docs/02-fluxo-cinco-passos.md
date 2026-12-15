@@ -113,3 +113,12 @@ Pedido do cliente (Dr. Sergio, 12/2026):
   AR Online e faz o mesmo.
 - Anexado à mão, o comprovante pode ser vinculado ao envio com a data de
   recebimento, como o laudo, para recalcular o prazo da documentação.
+- **Documento único (pedido do cliente em 12/2026).** Arquivada a prova de
+  entrega, o sistema gera também um PDF só com a Carta-Convite seguida do
+  comprovante (ou do laudo), tipo `CARTA_COM_COMPROVANTE`, ligado ao envio
+  (`Envio.documentoUnicoId`). É um documento **a mais**: a carta original
+  segue com o próprio código de verificação, e o comprovante original segue
+  como a AR Online emitiu — copiar as páginas não leva uma eventual
+  assinatura digital dele. No envio, o botão **Baixar carta + comprovante**
+  entrega o PDF único; para envios antigos, ou se a geração falhar, há o botão
+  **Gerar documento único**. Só junta arquivos em PDF.

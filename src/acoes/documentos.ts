@@ -19,6 +19,7 @@ import {
   montarVariaveisDoConvite,
 } from "@/lib/ar-online";
 import { arquivarProvaDeEntrega } from "@/lib/prova-de-entrega";
+import { gerarDocumentoUnico, tentarGerarDocumentoUnico } from "@/lib/documento-unico";
 import { confirmarEntrega, registrarCiencia } from "@/lib/ciencia-do-solicitante";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { configuracaoDoSistema } from "@/lib/configuracao";
@@ -472,6 +473,8 @@ export async function vincularLaudo(entrada: FormData): Promise<void> {
     entidadeId: envioId,
     metadados: { atoId, laudoId },
   });
+  // a carta e a prova juntas num PDF só (pedido do cliente em 12/2026)
+  await tentarGerarDocumentoUnico(envioId, usuario.id);
   revalidatePath(`/atos/${atoId}`);
 }
 /**
@@ -696,6 +699,49 @@ export async function buscarProvaDeEntrega(
     });
     revalidatePath(`/atos/${atoId}`);
     return { aviso: "Prova de entrega arquivada no procedimento." };
+  } catch (erro) {
+    if (erro instanceof ErroDeNegocio) return { erro: erro.message };
+    throw erro;
+  }
+}
+
+const documentoUnico = z.object({
+  atoId: z.string().min(1),
+  envioId: z.string().min(1),
+});
+/**
+ * Gera à mão o documento único (carta + prova de entrega) de um envio. Para
+ * os envios arquivados antes de 12/2026, e para quando a geração automática
+ * falhou.
+ */
+export async function gerarDocumentoUnicoDoEnvio(
+  _anterior: EstadoDeFormulario,
+  entrada: FormData
+): Promise<EstadoDeFormulario> {
+  const analise = documentoUnico.safeParse(Object.fromEntries(entrada));
+  if (!analise.success) return { erro: "Dados inválidos." };
+  const usuario = await exigirEquipe();
+  const { atoId, envioId } = analise.data;
+  try {
+    await exigirAcessoAoAto(atoId, db);
+    const envio = await db.envio.findFirst({ where: { id: envioId, atoId }, select: { id: true } });
+    if (!envio) throw new ErroDeNegocio("Envio não encontrado neste procedimento.");
+
+    let resultado: Awaited<ReturnType<typeof gerarDocumentoUnico>>;
+    try {
+      resultado = await gerarDocumentoUnico(envioId, usuario.id);
+    } catch (erro) {
+      if (erro instanceof ErroDeNegocio) throw erro;
+      console.error("[documento-unico] falha ao gerar", envioId, erro);
+      throw new ErroDeNegocio("Não foi possível gerar o documento único agora. Tente de novo.");
+    }
+    revalidatePath(`/atos/${atoId}`);
+    return {
+      aviso:
+        resultado === "gerado"
+          ? "Documento único gerado: carta e comprovante num PDF só."
+          : "O documento único deste envio já existe.",
+    };
   } catch (erro) {
     if (erro instanceof ErroDeNegocio) return { erro: erro.message };
     throw erro;

@@ -5,6 +5,7 @@ import { CanalEnvio, TipoDocumento } from "@prisma/client";
 import {
   anexarDocumento,
   buscarProvaDeEntrega,
+  gerarDocumentoUnicoDoEnvio,
   registrarEnvio,
   type EstadoDeFormulario,
 } from "@/acoes/documentos";
@@ -164,6 +165,37 @@ export function BuscarProvaDeEntrega({ atoId, envioId }: { atoId: string; envioI
         className="rounded-md border border-carvao-100 px-3 py-1.5 text-[11px] font-medium text-grafite-700 hover:border-dourado-600 disabled:opacity-60"
       >
         {pendente ? "Consultando…" : "Buscar comprovante"}
+      </button>
+      {estado.erro && (
+        <span role="alert" className="text-[11px] text-erro">
+          {estado.erro}
+        </span>
+      )}
+      {estado.aviso && <span className="text-[11px] text-sucesso">{estado.aviso}</span>}
+    </form>
+  );
+}
+
+/**
+ * Gera o documento único (carta + comprovante) de um envio que ainda não tem:
+ * envios anteriores a 12/2026, ou quando a geração automática falhou.
+ */
+export function GerarDocumentoUnico({ atoId, envioId }: { atoId: string; envioId: string }) {
+  const [estado, acao, pendente] = useActionState<EstadoDeFormulario, FormData>(
+    gerarDocumentoUnicoDoEnvio,
+    {}
+  );
+
+  return (
+    <form action={acao} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="atoId" value={atoId} />
+      <input type="hidden" name="envioId" value={envioId} />
+      <button
+        type="submit"
+        disabled={pendente}
+        className="rounded-md border border-carvao-100 px-3 py-1.5 text-[11px] font-medium text-grafite-700 hover:border-dourado-600 disabled:opacity-60"
+      >
+        {pendente ? "Gerando…" : "Gerar documento único"}
       </button>
       {estado.erro && (
         <span role="alert" className="text-[11px] text-erro">

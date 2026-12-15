@@ -19,6 +19,7 @@ import { TipoDocumento, TipoEvento } from "@prisma/client";
 import { baixarComprovante, baixarLaudo, provaDeEntrega } from "./ar-online";
 import { registrarAuditoria } from "./auditoria";
 import { db } from "./db";
+import { tentarGerarDocumentoUnico } from "./documento-unico";
 import { calcularHash, enviarArquivo, montarChave } from "./storage";
 
 class JaArquivado extends Error {}
@@ -104,6 +105,9 @@ export async function arquivarProvaDeEntrega(
     metadados: { origem: "ar-online", protocolo, prova },
     ...(usuarioId ? {} : { semIdentificacao: true }),
   });
+
+  // a carta e a prova juntas num PDF só (pedido do cliente em 12/2026)
+  await tentarGerarDocumentoUnico(envio.id, usuarioId);
 
   return "arquivado";
 }

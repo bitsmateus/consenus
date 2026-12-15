@@ -12,7 +12,9 @@
  *    "Buscar comprovante" arquiva depois, uma vez só;
  *  - entregue a carta ao Solicitante, a data de entrega da AR Online vira a
  *    ciência e o prazo da documentação é recalculado — sem sobrescrever a
- *    data que o operador já tenha informado.
+ *    data que o operador já tenha informado;
+ *  - a carta e a prova de entrega viram também um documento único, num PDF
+ *    só, sem mexer nos originais.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Papel, TipoPessoa } from "@prisma/client";
@@ -25,15 +27,24 @@ vi.mock("@/auth", () => ({ auth: vi.fn(async () => (sessao ? { user: sessao } : 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Map()) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+/** PDF de verdade, com tantas páginas, para o documento único poder juntar */
+async function pdfDePaginas(paginas: number): Promise<Buffer> {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < paginas; i++) pdf.addPage();
+  return Buffer.from(await pdf.save());
+}
+
+/** o bucket simulado: o que foi enviado volta no download; o resto é a carta (2 páginas) */
+const bucket = vi.hoisted(() => new Map<string, Buffer>());
 vi.mock("@/lib/storage", () => ({
   montarChave: vi.fn((atoId: string, pasta: string, nome: string) => `atos/${atoId}/${pasta}/${nome}`),
-  baixarArquivo: vi.fn(async () => Buffer.from("%PDF-carta")),
+  baixarArquivo: vi.fn(async (chave: string) => bucket.get(chave) ?? (await pdfDePaginas(2))),
   calcularHash: vi.fn(() => "hash-de-teste"),
-  enviarArquivo: vi.fn(async (p: { chave: string; conteudo: Buffer }) => ({
-    chave: p.chave,
-    hashSha256: "hash-de-teste",
-    tamanhoBytes: p.conteudo.length,
-  })),
+  enviarArquivo: vi.fn(async (p: { chave: string; conteudo: Buffer }) => {
+    bucket.set(p.chave, p.conteudo);
+    return { chave: p.chave, hashSha256: "hash-de-teste", tamanhoBytes: p.conteudo.length };
+  }),
 }));
 
 // antes dos imports: a URL base da AR Online é lida quando o módulo carrega
@@ -51,7 +62,9 @@ for (const [chave, valor] of Object.entries(AMBIENTE)) {
 
 const { db } = await import("@/lib/db");
 const { calcularPrazoDocumentacao } = await import("@/lib/prazos");
-const { registrarEnvio, buscarProvaDeEntrega } = await import("@/acoes/documentos");
+const { registrarEnvio, buscarProvaDeEntrega, gerarDocumentoUnicoDoEnvio } = await import(
+  "@/acoes/documentos"
+);
 const { POST: webhookArOnline } = await import("@/app/api/webhooks/ar-online/route");
 
 // ------------------------------------------------------ AR Online simulada
@@ -88,14 +101,16 @@ const fetchSimulado = vi.fn(async (entrada: string | URL | Request, init?: Reque
         404
       );
     }
-    return respostaJson({ content: Buffer.from("%PDF-comprovante").toString("base64") });
+    // comprovante de 1 página
+    return respostaJson({ content: (await pdfDePaginas(1)).toString("base64") });
   }
   if (/^\/gw\/whatsapp\/[^/]+$/.test(caminho) && metodo === "GET") {
     // 04/12/2026 08:30 em Brasília = 11:30 UTC
     return respostaJson({ description: "Entregue", dateDelivery: "04/12/2026 08:30:00" });
   }
   if (/^\/gw\/email\/laudo\/.+$/.test(caminho)) {
-    return new Response(Buffer.from("%PDF-laudo"), {
+    // laudo de 3 páginas
+    return new Response(new Uint8Array(await pdfDePaginas(3)), {
       status: 200,
       headers: { "Content-Type": "application/pdf" },
     });
@@ -455,5 +470,118 @@ describe("ciência do Interessado Solicitante pela entrega (decisão do cliente 
 
     const depois = await db.ato.findUniqueOrThrow({ where: { id: ato.id } });
     expect(depois.dataCienciaSolicitante).toEqual(new Date("2026-12-04T11:30:00Z"));
+  });
+});
+
+describe("documento único: carta + comprovante num PDF só (pedido do cliente em 12/2026)", () => {
+  async function paginasDe(chave: string) {
+    const { PDFDocument } = await import("pdf-lib");
+    return (await PDFDocument.load(bucket.get(chave)!)).getPageCount();
+  }
+
+  it("WhatsApp entregue: gera a carta seguida do comprovante, e mantém os originais", async () => {
+    const { ato, cartaSolicitante } = await procedimentoComCartas();
+    await enviar(ato.id, cartaSolicitante.id, pessoas.solicitante!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+    comprovanteLiberado.add(envio.protocoloExterno!);
+
+    await aviso({ notificationID: envio.protocoloExterno, description: "Entregue" });
+
+    const depois = await db.envio.findUniqueOrThrow({
+      where: { id: envio.id },
+      include: { documentoUnico: true, comprovante: true },
+    });
+    expect(depois.documentoUnico?.tipo).toBe("CARTA_COM_COMPROVANTE");
+    expect(depois.documentoUnico?.nomeArquivo).toBe(
+      `${cartaSolicitante.codigoVerificacao}-com-comprovante.pdf`
+    );
+    // carta (2) + comprovante (1)
+    expect(await paginasDe(depois.documentoUnico!.chaveStorage)).toBe(3);
+
+    // os originais continuam lá
+    expect(await db.documento.findUnique({ where: { id: cartaSolicitante.id } })).not.toBeNull();
+    expect(depois.comprovante?.tipo).toBe("COMPROVANTE_ENTREGA");
+  });
+
+  it("e-mail entregue: carta seguida do laudo", async () => {
+    const { ato, cartaConvidado } = await procedimentoComCartas();
+    await enviar(ato.id, cartaConvidado.id, pessoas.convidado!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+
+    await aviso({ notificationID: envio.protocoloExterno, description: "Entregue" });
+
+    const depois = await db.envio.findUniqueOrThrow({
+      where: { id: envio.id },
+      include: { documentoUnico: true },
+    });
+    // carta (2) + laudo (3)
+    expect(await paginasDe(depois.documentoUnico!.chaveStorage)).toBe(5);
+  });
+
+  it("envio antigo, já com comprovante: o botão gera uma vez só", async () => {
+    const { ato, cartaConvidado } = await procedimentoComCartas();
+    const laudo = await db.documento.create({
+      data: {
+        atoId: ato.id,
+        tipo: "LAUDO_AR",
+        nomeArquivo: "laudo-antigo.pdf",
+        chaveStorage: `atos/${ato.id}/LAUDO_AR/laudo-antigo-${MARCA}.pdf`,
+        mimeType: "application/pdf",
+        tamanhoBytes: 10,
+        hashSha256: "hash",
+      },
+    });
+    bucket.set(laudo.chaveStorage, await pdfDePaginas(1));
+    const envio = await db.envio.create({
+      data: {
+        atoId: ato.id,
+        documentoId: cartaConvidado.id,
+        destinatarioId: pessoas.convidado!,
+        canal: "AR_DIGITAL",
+        status: "ENTREGUE",
+        comprovanteId: laudo.id,
+      },
+    });
+
+    const campos = formulario({ atoId: ato.id, envioId: envio.id });
+    expect(await gerarDocumentoUnicoDoEnvio({}, campos)).toEqual({
+      aviso: "Documento único gerado: carta e comprovante num PDF só.",
+    });
+    expect(await gerarDocumentoUnicoDoEnvio({}, campos)).toEqual({
+      aviso: "O documento único deste envio já existe.",
+    });
+    expect(
+      await db.documento.count({ where: { atoId: ato.id, tipo: "CARTA_COM_COMPROVANTE" } })
+    ).toBe(1);
+  });
+
+  it("comprovante anexado como imagem: recusa com explicação", async () => {
+    const { ato, cartaConvidado } = await procedimentoComCartas();
+    const foto = await db.documento.create({
+      data: {
+        atoId: ato.id,
+        tipo: "COMPROVANTE_ENTREGA",
+        nomeArquivo: "foto.jpg",
+        chaveStorage: `atos/${ato.id}/foto-${MARCA}.jpg`,
+        mimeType: "image/jpeg",
+        tamanhoBytes: 10,
+        hashSha256: "hash",
+      },
+    });
+    const envio = await db.envio.create({
+      data: {
+        atoId: ato.id,
+        documentoId: cartaConvidado.id,
+        destinatarioId: pessoas.convidado!,
+        canal: "ENTREGA_MANUAL",
+        comprovanteId: foto.id,
+      },
+    });
+
+    const resposta = await gerarDocumentoUnicoDoEnvio(
+      {},
+      formulario({ atoId: ato.id, envioId: envio.id })
+    );
+    expect(resposta.erro).toMatch(/precisam estar em PDF/);
   });
 });

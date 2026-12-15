@@ -6,7 +6,12 @@ import { Campo } from "@/components/ui/campo";
 import { Selecao } from "@/components/ui/selecao";
 import { formatarTamanho } from "@/lib/mime";
 import { formatarDataHora } from "@/lib/formato";
-import { BuscarProvaDeEntrega, FormularioDeAnexo, FormularioDeEnvio } from "./documentos";
+import {
+  BuscarProvaDeEntrega,
+  FormularioDeAnexo,
+  FormularioDeEnvio,
+  GerarDocumentoUnico,
+} from "./documentos";
 import { Assinatura, type AssinaturaDoDocumento } from "./assinatura";
 import { ObservacaoDoDocumento } from "./observacao-do-documento";
 
@@ -18,9 +23,16 @@ export const ROTULO_TIPO: Record<TipoDocumento, string> = {
   DOCUMENTO_DA_PARTE: "Documento do Interessado",
   LAUDO_AR: "Laudo de AR",
   COMPROVANTE_ENTREGA: "Comprovante de entrega",
+  CARTA_COM_COMPROVANTE: "Carta-Convite com comprovante de entrega",
   DOCUMENTO_ASSINADO: "Documento assinado",
   OUTRO: "Outro",
 };
+
+/** Só a Carta-Convite ganha documento único (carta + comprovante). */
+const CARTAS: TipoDocumento[] = [
+  TipoDocumento.CARTA_CONVITE_SOLICITANTE,
+  TipoDocumento.CARTA_CONVITE_CONVIDADO,
+];
 
 const ROTULO_CANAL = { AR_DIGITAL: "AR digital", EMAIL: "E-mail", ENTREGA_MANUAL: "Entrega manual" };
 
@@ -56,8 +68,15 @@ type Envio = {
   protocoloExterno: string | null;
   statusExterno: string | null;
   canaisExternos: string[];
-  documento: { id: string; codigoVerificacao: string | null; nomeArquivo: string };
+  documento: {
+    id: string;
+    tipo: TipoDocumento;
+    codigoVerificacao: string | null;
+    nomeArquivo: string;
+  };
   destinatario: { nome: string };
+  /** a carta e a prova de entrega num PDF só */
+  documentoUnico: { id: string } | null;
   comprovante: { id: string; nomeArquivo: string } | null;
 };
 
@@ -170,12 +189,22 @@ export function SecaoDeDocumentos({
                     · {formatarDataHora(envio.enviadoEm)}
                   </span>
                   {envio.comprovante ? (
-                    <a
-                      href={`/api/documentos/${envio.comprovante.id}/download`}
-                      className="rounded-md border border-sucesso px-3 py-1.5 text-[11px] font-medium text-sucesso hover:bg-sucesso-bg"
-                    >
-                      Baixar comprovante
-                    </a>
+                    <div className="flex flex-wrap gap-2">
+                      {envio.documentoUnico && (
+                        <a
+                          href={`/api/documentos/${envio.documentoUnico.id}/download`}
+                          className="rounded-md border border-sucesso bg-sucesso-bg px-3 py-1.5 text-[11px] font-medium text-sucesso hover:border-dourado-600"
+                        >
+                          Baixar carta + comprovante
+                        </a>
+                      )}
+                      <a
+                        href={`/api/documentos/${envio.comprovante.id}/download`}
+                        className="rounded-md border border-sucesso px-3 py-1.5 text-[11px] font-medium text-sucesso hover:bg-sucesso-bg"
+                      >
+                        Baixar comprovante
+                      </a>
+                    </div>
                   ) : (
                     <Etiqueta tom="atencao">Sem comprovante</Etiqueta>
                   )}
@@ -190,6 +219,14 @@ export function SecaoDeDocumentos({
                     <BuscarProvaDeEntrega atoId={atoId} envioId={envio.id} />
                   </div>
                 )}
+                {equipe &&
+                  envio.comprovante &&
+                  !envio.documentoUnico &&
+                  CARTAS.includes(envio.documento.tipo) && (
+                    <div className="mt-2">
+                      <GerarDocumentoUnico atoId={atoId} envioId={envio.id} />
+                    </div>
+                  )}
               </li>
             ))}
           </ul>

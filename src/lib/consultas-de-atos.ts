@@ -351,9 +351,10 @@ export async function buscarAtoEm(where: Prisma.AtoWhereInput) {
       envios: {
         orderBy: { criadoEm: "desc" },
         include: {
-          documento: { select: { id: true, codigoVerificacao: true, nomeArquivo: true } },
+          documento: { select: { id: true, tipo: true, codigoVerificacao: true, nomeArquivo: true } },
           destinatario: { select: { nome: true } },
           comprovante: { select: { id: true, nomeArquivo: true } },
+          documentoUnico: { select: { id: true } },
         },
       },
     },

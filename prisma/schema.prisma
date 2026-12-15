@@ -339,6 +339,11 @@ enum TipoDocumento {
   /// entrega do envio por WhatsApp, que não tem laudo — o laudo só existe para
   /// e-mail. Pedido do cliente em 12/2026.
   COMPROVANTE_ENTREGA
+  /// Documento único: a Carta-Convite seguida da prova de entrega (comprovante
+  /// ou laudo), num PDF só. Pedido do cliente em 12/2026. Os dois originais
+  /// continuam no repositório, intactos: a carta tem o próprio código de
+  /// verificação, e o comprovante é o arquivo autenticado da AR Online.
+  CARTA_COM_COMPROVANTE
   DOCUMENTO_ASSINADO
   OUTRO
 
@@ -372,8 +377,9 @@ model Documento {
   enviadoPorId String?
   enviadoPor   Usuario? @relation("DocumentoEnviadoPor", fields: [enviadoPorId], references: [id])
 
-  envios        Envio[]
-  comprovanteDe Envio[] @relation("ComprovanteDoEnvio")
+  envios           Envio[]
+  comprovanteDe    Envio[] @relation("ComprovanteDoEnvio")
+  documentoUnicoDe Envio[] @relation("DocumentoUnicoDoEnvio")
 
   /// quando este documento foi enviado para assinatura
   emAssinatura       OperacaoAssinatura? @relation("DocumentoEmAssinatura")
@@ -435,6 +441,10 @@ model Envio {
   // comprovante de entrega da AR Online (WhatsApp)
   comprovanteId String?
   comprovante   Documento? @relation("ComprovanteDoEnvio", fields: [comprovanteId], references: [id])
+
+  /// a carta e a prova de entrega juntas num PDF só (CARTA_COM_COMPROVANTE)
+  documentoUnicoId String?
+  documentoUnico   Documento? @relation("DocumentoUnicoDoEnvio", fields: [documentoUnicoId], references: [id])
 
   observacao String?
   criadoEm   DateTime @default(now()) @db.Timestamptz(3)
