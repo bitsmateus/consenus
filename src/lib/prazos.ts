@@ -142,3 +142,28 @@ export function interpretarDataDeCiencia(entrada: string, agora = new Date()): D
 
   return data;
 }
+
+/**
+ * Lê a data de entrega que a AR Online manda no aviso e na consulta de status.
+ *
+ * Vem como "DD/MM/AAAA HH:MM:SS", no horário de Brasília (docs da AR Online);
+ * o aviso v2 também pode trazer ISO 8601. Devolve null quando não reconhece:
+ * quem chama decide o que usar no lugar, em vez de gravar data inventada.
+ */
+export function interpretarDataDaArOnline(texto: string | null | undefined): Date | null {
+  const limpo = (texto ?? "").trim();
+  if (!limpo) return null;
+
+  const br = limpo.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (br) {
+    const [, dia, mes, ano, hora = "00", minuto = "00", segundo = "00"] = br;
+    const data = fromZonedTime(`${ano}-${mes}-${dia}T${hora}:${minuto}:${segundo}`, FUSO);
+    return Number.isNaN(data.getTime()) ? null : data;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}T/.test(limpo)) {
+    const data = new Date(limpo);
+    return Number.isNaN(data.getTime()) ? null : data;
+  }
+  return null;
+}

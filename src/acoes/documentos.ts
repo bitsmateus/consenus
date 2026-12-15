@@ -11,17 +11,25 @@ import {
 import { z } from "zod";
 import {
   canalDaCarta,
+  consultarStatus,
   envioAutomaticoAtivo,
+  statusIndicaEntrega,
   enviarNotificacao,
   exigirContatoDoCanal,
   montarVariaveisDoConvite,
 } from "@/lib/ar-online";
 import { arquivarProvaDeEntrega } from "@/lib/prova-de-entrega";
+import { confirmarEntrega, registrarCiencia } from "@/lib/ciencia-do-solicitante";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { configuracaoDoSistema } from "@/lib/configuracao";
 import { db } from "@/lib/db";
 import { ErroDeNegocio, FluxoInvalido, SemPermissao } from "@/lib/erros";
-import { FUSO, calcularPrazoDocumentacao, interpretarDataDeCiencia } from "@/lib/prazos";
+import {
+  FUSO,
+  calcularPrazoDocumentacao,
+  interpretarDataDaArOnline,
+  interpretarDataDeCiencia,
+} from "@/lib/prazos";
 import { validarArquivo, extensaoDoTipo } from "@/lib/mime";
 import { emitirDocumento } from "@/lib/emissao";
 import { baixarArquivo, enviarArquivo, gerarUrlDeDownload, montarChave } from "@/lib/storage";
@@ -445,25 +453,7 @@ export async function vincularLaudo(entrada: FormData): Promise<void> {
     });
 
     if (ehCartaAoSolicitante) {
-      const config = await tx.configuracaoSistema.findFirst();
-      const prazo = calcularPrazoDocumentacao(
-        recebidoEm,
-        config?.prazoDocumentacaoDias ?? 15
-      );
-      await tx.ato.update({
-        where: { id: atoId },
-        data: { dataCienciaSolicitante: recebidoEm, prazoDocumentacaoAte: prazo },
-      });
-      await tx.eventoAto.create({
-        data: {
-          atoId,
-          tipo: TipoEvento.OBSERVACAO,
-          descricao:
-            `Ciência do Interessado Solicitante em ${formatarData(recebidoEm)}. ` +
-            `Prazo da documentação recalculado para ${formatarData(prazo)}.`,
-          usuarioId: usuario.id,
-        },
-      });
+      await registrarCiencia(tx, { atoId, recebidoEm, usuarioId: usuario.id, origem: "" });
     }
 
     await tx.eventoAto.create({
@@ -642,9 +632,36 @@ export async function buscarProvaDeEntrega(
         protocoloExterno: true,
         canaisExternos: true,
         comprovanteId: true,
+        entregueEm: true,
       },
     });
     if (!envio) throw new ErroDeNegocio("Envio não encontrado neste procedimento.");
+
+    // O aviso de entrega pode não ter chegado: consulta a situação na AR
+    // Online e, se entregue, grava a data (e a ciência, na carta ao Solicitante).
+    if (!envio.entregueEm && envio.protocoloExterno) {
+      const canal = envio.canaisExternos.includes("email") || envio.canaisExternos.length === 0
+        ? "email"
+        : "whatsapp";
+      try {
+        const situacao = await consultarStatus(canal, envio.protocoloExterno);
+        const descricao = typeof situacao.description === "string" ? situacao.description : null;
+        if (statusIndicaEntrega(descricao)) {
+          await db.envio.update({ where: { id: envio.id }, data: { statusExterno: descricao } });
+          await confirmarEntrega({
+            envioId: envio.id,
+            recebidoEm:
+              interpretarDataDaArOnline(
+                typeof situacao.dateDelivery === "string" ? situacao.dateDelivery : null
+              ) ?? new Date(),
+            usuarioId: usuario.id,
+          });
+        }
+      } catch (erro) {
+        console.error("[ar-online] falha ao consultar o status", envioId, erro);
+      }
+    }
+
     if (envio.comprovanteId) return { aviso: "A prova de entrega já está arquivada." };
     if (!envio.protocoloExterno) {
       throw new ErroDeNegocio(

@@ -17,18 +17,25 @@
  * O timeout deles é de 15 segundos.
  */
 import { NextResponse } from "next/server";
-import { StatusEnvio, TipoEvento } from "@prisma/client";
+import { TipoEvento } from "@prisma/client";
 import { avisoAutentico, statusIndicaEntrega } from "@/lib/ar-online";
+import { confirmarEntrega } from "@/lib/ciencia-do-solicitante";
 import { db } from "@/lib/db";
+import { interpretarDataDaArOnline } from "@/lib/prazos";
 import { arquivarProvaDeEntrega } from "@/lib/prova-de-entrega";
 
-/** O aviso vem em duas versões; as duas trazem o id e uma descrição de status. */
+/**
+ * O aviso vem em duas versões; as duas trazem o id e uma descrição de status.
+ * A data de entrega vem solta na v1 e dentro de `payload` na v2.
+ */
 type Aviso = {
   notificationID?: string;
   channel?: string;
   description?: string;
   status?: string;
   dateDelivery?: string;
+  statusTimestamp?: string;
+  payload?: { dateDelivery?: string; description?: string };
 };
 
 export async function POST(requisicao: Request) {
@@ -52,7 +59,6 @@ export async function POST(requisicao: Request) {
     select: {
       id: true,
       atoId: true,
-      entregueEm: true,
       comprovanteId: true,
       protocoloExterno: true,
       canaisExternos: true,
@@ -66,21 +72,24 @@ export async function POST(requisicao: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  const descricao = aviso.status ?? aviso.description ?? null;
+  const descricao = aviso.status ?? aviso.description ?? aviso.payload?.description ?? null;
   const entregue = statusIndicaEntrega(descricao);
 
   await db.envio.update({
     where: { id: envio.id },
-    data: {
-      statusExterno: descricao,
-      ...(entregue
-        ? {
-            status: StatusEnvio.ENTREGUE,
-            entregueEm: envio.entregueEm ?? new Date(),
-          }
-        : {}),
-    },
+    data: { statusExterno: descricao },
   });
+
+  // Entregue: grava a data de entrega informada pela AR Online e, na carta ao
+  // Solicitante, a ciência e o novo prazo (decisão do cliente em 12/2026).
+  // Sem data legível no aviso, vale a hora em que o aviso chegou.
+  if (entregue) {
+    const recebidoEm =
+      interpretarDataDaArOnline(aviso.dateDelivery ?? aviso.payload?.dateDelivery) ??
+      interpretarDataDaArOnline(aviso.statusTimestamp) ??
+      new Date();
+    await confirmarEntrega({ envioId: envio.id, recebidoEm, usuarioId: null });
+  }
 
   await db.eventoAto.create({
     data: {

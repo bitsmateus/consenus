@@ -9,7 +9,10 @@
  *  - entregue, a prova de entrega fica arquivada no procedimento: o
  *    comprovante (WhatsApp) ou o laudo (e-mail);
  *  - comprovante ainda não liberado: o webhook pede reenvio, e o botão
- *    "Buscar comprovante" arquiva depois, uma vez só.
+ *    "Buscar comprovante" arquiva depois, uma vez só;
+ *  - entregue a carta ao Solicitante, a data de entrega da AR Online vira a
+ *    ciência e o prazo da documentação é recalculado — sem sobrescrever a
+ *    data que o operador já tenha informado.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Papel, TipoPessoa } from "@prisma/client";
@@ -47,6 +50,7 @@ for (const [chave, valor] of Object.entries(AMBIENTE)) {
 }
 
 const { db } = await import("@/lib/db");
+const { calcularPrazoDocumentacao } = await import("@/lib/prazos");
 const { registrarEnvio, buscarProvaDeEntrega } = await import("@/acoes/documentos");
 const { POST: webhookArOnline } = await import("@/app/api/webhooks/ar-online/route");
 
@@ -85,6 +89,10 @@ const fetchSimulado = vi.fn(async (entrada: string | URL | Request, init?: Reque
       );
     }
     return respostaJson({ content: Buffer.from("%PDF-comprovante").toString("base64") });
+  }
+  if (/^\/gw\/whatsapp\/[^/]+$/.test(caminho) && metodo === "GET") {
+    // 04/12/2026 08:30 em Brasília = 11:30 UTC
+    return respostaJson({ description: "Entregue", dateDelivery: "04/12/2026 08:30:00" });
   }
   if (/^\/gw\/email\/laudo\/.+$/.test(caminho)) {
     return new Response(Buffer.from("%PDF-laudo"), {
@@ -334,5 +342,118 @@ describe("comprovante de entrega no procedimento", () => {
     expect(
       await db.documento.count({ where: { atoId: ato.id, tipo: "COMPROVANTE_ENTREGA" } })
     ).toBe(1);
+  });
+});
+
+describe("ciência do Interessado Solicitante pela entrega (decisão do cliente em 12/2026)", () => {
+  async function prazoConfigurado() {
+    const config = await db.configuracaoSistema.findFirst();
+    return config?.prazoDocumentacaoDias ?? 15;
+  }
+
+  it("WhatsApp entregue: grava a data da AR Online como ciência e recalcula o prazo", async () => {
+    const { ato, cartaSolicitante } = await procedimentoComCartas();
+    await enviar(ato.id, cartaSolicitante.id, pessoas.solicitante!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+    comprovanteLiberado.add(envio.protocoloExterno!);
+
+    // 03/12/2026 10:15 em Brasília = 13:15 UTC
+    await aviso({
+      notificationID: envio.protocoloExterno,
+      channel: "whatsapp",
+      description: "Entregue",
+      dateDelivery: "03/12/2026 10:15:00",
+    });
+
+    const recebidoEm = new Date("2026-12-03T13:15:00Z");
+    const depois = await db.ato.findUniqueOrThrow({ where: { id: ato.id } });
+    expect(depois.dataCienciaSolicitante).toEqual(recebidoEm);
+    expect(depois.prazoDocumentacaoAte).toEqual(
+      calcularPrazoDocumentacao(recebidoEm, await prazoConfigurado())
+    );
+    expect((await db.envio.findUniqueOrThrow({ where: { id: envio.id } })).entregueEm).toEqual(
+      recebidoEm
+    );
+
+    const evento = await db.eventoAto.findFirst({
+      where: { atoId: ato.id, descricao: { contains: "Ciência do Interessado Solicitante" } },
+    });
+    expect(evento?.descricao).toMatch(/03\/12\/2026, conforme a entrega confirmada pela AR Online/);
+  });
+
+  it("avisos seguintes (Visualizado, Lido) não mudam a data", async () => {
+    const { ato, cartaSolicitante } = await procedimentoComCartas();
+    await enviar(ato.id, cartaSolicitante.id, pessoas.solicitante!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+    comprovanteLiberado.add(envio.protocoloExterno!);
+
+    await aviso({
+      notificationID: envio.protocoloExterno,
+      description: "Entregue",
+      dateDelivery: "03/12/2026 10:15:00",
+    });
+    await aviso({
+      notificationID: envio.protocoloExterno,
+      description: "Visualizado (WhatsApp)",
+      dateDelivery: "05/12/2026 09:00:00",
+    });
+
+    const depois = await db.ato.findUniqueOrThrow({ where: { id: ato.id } });
+    expect(depois.dataCienciaSolicitante).toEqual(new Date("2026-12-03T13:15:00Z"));
+    expect(
+      await db.eventoAto.count({
+        where: { atoId: ato.id, descricao: { contains: "Ciência do Interessado Solicitante" } },
+      })
+    ).toBe(1);
+  });
+
+  it("não sobrescreve a data que o operador já informou", async () => {
+    const { ato, cartaSolicitante } = await procedimentoComCartas();
+    const informada = new Date("2026-12-01T03:00:00Z");
+    await db.ato.update({ where: { id: ato.id }, data: { dataCienciaSolicitante: informada } });
+    await enviar(ato.id, cartaSolicitante.id, pessoas.solicitante!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+    comprovanteLiberado.add(envio.protocoloExterno!);
+
+    await aviso({
+      notificationID: envio.protocoloExterno,
+      description: "Entregue",
+      dateDelivery: "03/12/2026 10:15:00",
+    });
+
+    const depois = await db.ato.findUniqueOrThrow({ where: { id: ato.id } });
+    expect(depois.dataCienciaSolicitante).toEqual(informada);
+  });
+
+  it("entrega da carta ao Convidado não mexe na ciência do Solicitante", async () => {
+    const { ato, cartaConvidado } = await procedimentoComCartas();
+    await enviar(ato.id, cartaConvidado.id, pessoas.convidado!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+
+    await aviso({
+      notificationID: envio.protocoloExterno,
+      description: "Entregue",
+      dateDelivery: "03/12/2026 10:15:00",
+    });
+
+    const depois = await db.ato.findUniqueOrThrow({ where: { id: ato.id } });
+    expect(depois.dataCienciaSolicitante).toBeNull();
+  });
+
+  it("aviso perdido: o botão consulta a AR Online e registra a ciência", async () => {
+    const { ato, cartaSolicitante } = await procedimentoComCartas();
+    await enviar(ato.id, cartaSolicitante.id, pessoas.solicitante!);
+    const envio = await db.envio.findFirstOrThrow({ where: { atoId: ato.id } });
+    comprovanteLiberado.add(envio.protocoloExterno!);
+
+    const resposta = await buscarProvaDeEntrega(
+      {},
+      formulario({ atoId: ato.id, envioId: envio.id })
+    );
+    expect(resposta).toEqual({ aviso: "Prova de entrega arquivada no procedimento." });
+    expect(chamadas.some((c) => c.url.endsWith(`/gw/whatsapp/${envio.protocoloExterno}`))).toBe(true);
+
+    const depois = await db.ato.findUniqueOrThrow({ where: { id: ato.id } });
+    expect(depois.dataCienciaSolicitante).toEqual(new Date("2026-12-04T11:30:00Z"));
   });
 });

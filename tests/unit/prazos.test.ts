@@ -3,6 +3,7 @@ import {
   FUSO,
   calcularDataDaSessao,
   calcularPrazoDocumentacao,
+  interpretarDataDaArOnline,
   diaEmSaoPaulo,
   diasRestantes,
   interpretarDataDeCiencia,
@@ -188,5 +189,29 @@ describe("dia de calendário para os filtros de prazo", () => {
     expect(somarDiasAoDia("2026-10-30", 2)).toBe("2026-11-01");
     expect(somarDiasAoDia("2026-12-31", 1)).toBe("2027-01-01");
     expect(somarDiasAoDia("2026-03-01", -1)).toBe("2026-02-28");
+  });
+});
+
+describe("data de entrega informada pela AR Online", () => {
+  it("lê DD/MM/AAAA HH:MM:SS no horário de Brasília", () => {
+    expect(interpretarDataDaArOnline("14/05/2025 17:04:45")).toEqual(
+      new Date("2025-05-14T20:04:45Z")
+    );
+  });
+
+  it("aceita só a data, como início do dia em Brasília", () => {
+    expect(interpretarDataDaArOnline("01/03/2026")).toEqual(new Date("2026-03-01T03:00:00Z"));
+  });
+
+  it("aceita ISO 8601, do aviso v2", () => {
+    expect(interpretarDataDaArOnline("2026-12-03T13:15:00Z")).toEqual(
+      new Date("2026-12-03T13:15:00Z")
+    );
+  });
+
+  it("devolve null para o que não reconhece, em vez de inventar data", () => {
+    expect(interpretarDataDaArOnline(null)).toBeNull();
+    expect(interpretarDataDaArOnline("")).toBeNull();
+    expect(interpretarDataDaArOnline("ontem")).toBeNull();
   });
 });

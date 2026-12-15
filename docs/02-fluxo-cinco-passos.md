@@ -104,5 +104,12 @@ Pedido do cliente (Dr. Sergio, 12/2026):
   reenvia o aviso (15 min, 1 h, 3 h). Na tela do procedimento, cada envio sem
   prova tem o botão **Buscar comprovante**, e o que já foi arquivado tem
   **Baixar comprovante**.
+- **Ciência automática (decisão do cliente em 12/2026).** Confirmada pela AR
+  Online a entrega da carta ao Interessado Solicitante, a data de entrega que
+  ela informa vira `Ato.dataCienciaSolicitante` e o prazo da documentação é
+  recalculado a partir dela, deixando de ser provisório. Só o primeiro aviso de
+  entrega conta, e uma data já informada pelo operador nunca é sobrescrita.
+  Se o aviso não chegar, o botão **Buscar comprovante** consulta a situação na
+  AR Online e faz o mesmo.
 - Anexado à mão, o comprovante pode ser vinculado ao envio com a data de
   recebimento, como o laudo, para recalcular o prazo da documentação.
