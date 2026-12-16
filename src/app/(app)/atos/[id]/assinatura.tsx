@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { StatusAssinatura } from "@prisma/client";
 import {
   enviarParaAssinatura,
+  gerarComprovantesDaAssinaturaDoDocumento,
   reenviarPelaZapSign,
   type EstadoDeFormulario,
 } from "@/acoes/assinaturas";
@@ -19,6 +20,19 @@ export type AssinaturaDoDocumento = {
   ultimoErro: string | null;
   /** pendente na D4Sign, com a ZapSign já ligada: o servidor decide (page.tsx) */
   podeReenviarPelaZapSign: boolean;
+  /** só nas assinaturas pela ZapSign (pedido do cliente em 12/2026) */
+  comprovantes: ComprovantesDaAssinatura | null;
+};
+
+export type ComprovantesDaAssinatura = {
+  assinadoId: string | null;
+  historicoId: string | null;
+  /** o assinado, o histórico e a página de validação num PDF só */
+  documentoUnicoId: string | null;
+  /** null = ainda não validado */
+  validacao: { valida: boolean; resumo: string } | null;
+  /** a ZapSign está configurada: dá para gerar o que falta */
+  podeGerar: boolean;
 };
 
 const ROTULO: Record<StatusAssinatura, string> = {
@@ -77,6 +91,9 @@ export function Assinatura({
           <p className="mt-1.5 text-[11px] text-carvao-300">Arquivo assinado indisponível.</p>
         )}
         {assinatura.podeReenviarPelaZapSign && <ReenviarPelaZapSign documentoId={documentoId} />}
+        {assinatura.status === "ARQUIVADA" && assinatura.comprovantes && (
+          <Comprovantes documentoId={documentoId} comprovantes={assinatura.comprovantes} />
+        )}
       </div>
     );
   }
@@ -140,5 +157,81 @@ function ReenviarPelaZapSign({ documentoId }: { documentoId: string }) {
         {pendente ? "Reenviando…" : "Reenviar pela ZapSign"}
       </Botao>
     </form>
+  );
+}
+
+const BOTAO_DE_DOWNLOAD =
+  "rounded-md border border-carvao-100 px-3 py-1.5 text-[11px] font-medium text-grafite-700 hover:border-dourado-600";
+
+/**
+ * O assinado e os comprovantes dele: o PDF único (assinado + histórico da
+ * ZapSign + validação), e cada um em separado. O assinado avulso é o que tem
+ * a assinatura digital; o único é cópia de consulta.
+ */
+function Comprovantes({
+  documentoId,
+  comprovantes,
+}: {
+  documentoId: string;
+  comprovantes: ComprovantesDaAssinatura;
+}) {
+  const [estado, acao, pendente] = useActionState<EstadoDeFormulario, FormData>(
+    gerarComprovantesDaAssinaturaDoDocumento,
+    {}
+  );
+  const { validacao } = comprovantes;
+
+  return (
+    <div className="mt-2.5 space-y-2">
+      {validacao && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Etiqueta tom={validacao.valida ? "sucesso" : "atencao"}>
+            {validacao.valida ? "Assinatura digital válida" : "Assinatura digital não confirmada"}
+          </Etiqueta>
+          <span className="text-[11px] leading-relaxed text-carvao-500">{validacao.resumo}</span>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {comprovantes.documentoUnicoId && (
+          <a
+            href={`/api/documentos/${comprovantes.documentoUnicoId}/download`}
+            className="rounded-md border border-sucesso bg-sucesso-bg px-3 py-1.5 text-[11px] font-medium text-sucesso hover:border-dourado-600"
+          >
+            Baixar assinado + comprovantes
+          </a>
+        )}
+        {comprovantes.assinadoId && (
+          <a href={`/api/documentos/${comprovantes.assinadoId}/download`} className={BOTAO_DE_DOWNLOAD}>
+            Baixar assinado original
+          </a>
+        )}
+        {comprovantes.historicoId && (
+          <a href={`/api/documentos/${comprovantes.historicoId}/download`} className={BOTAO_DE_DOWNLOAD}>
+            Baixar histórico da ZapSign
+          </a>
+        )}
+      </div>
+
+      {!comprovantes.documentoUnicoId && comprovantes.podeGerar && (
+        <form action={acao}>
+          <input type="hidden" name="documentoId" value={documentoId} />
+          {estado.erro && (
+            <p role="alert" className="mb-2 rounded-md bg-erro-bg px-3 py-2 text-xs text-erro">
+              {estado.erro}
+            </p>
+          )}
+          {estado.aviso && <p className="mb-2 text-xs text-sucesso">{estado.aviso}</p>}
+          <Botao type="submit" variante="secundario" disabled={pendente}>
+            {pendente ? "Gerando…" : "Gerar assinado + comprovantes"}
+          </Botao>
+        </form>
+      )}
+
+      <p className="text-[11px] leading-relaxed text-carvao-300">
+        A assinatura digital vale no assinado original. O arquivo com os comprovantes é cópia de
+        consulta.
+      </p>
+    </div>
   );
 }

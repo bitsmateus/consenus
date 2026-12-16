@@ -58,6 +58,7 @@ retenção e compartilhamento é da câmara, não da NX.
 | Nome, CPF/CNPJ, contato das partes | Cadastro pelo operador | Execução de procedimento de conciliação | A definir com o cliente |
 | Documentos do processo | Envio pelo requerente | Idem | Idem |
 | Ata e termo de acordo | Gerados pelo sistema | Idem | Provável retenção longa, por natureza probatória |
+| Gravação, conversa e transcrição da sessão (imagem, voz, documento mostrado na câmera) | Zoom, por webhook — só a equipe vê (`docs/15`) | A definir com o cliente | A definir com o cliente |
 | Logs de acesso | Automático | Legítimo interesse, segurança | 12 meses |
 
 A coluna de retenção precisa ser preenchida pela Consensus One. É decisão da

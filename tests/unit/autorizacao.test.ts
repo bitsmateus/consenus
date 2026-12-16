@@ -5,7 +5,13 @@
  */
 import { describe, expect, it } from "vitest";
 import { Papel, PapelNoAto, StatusAto } from "@prisma/client";
-import { ESTADOS_LIBERADOS, montarFiltroDeAtos, podeCancelarAto } from "@/lib/autorizacao";
+import {
+  ESTADOS_LIBERADOS,
+  TIPOS_SO_DA_EQUIPE,
+  filtroDeDocumentos,
+  montarFiltroDeAtos,
+  podeCancelarAto,
+} from "@/lib/autorizacao";
 import { SemPermissao } from "@/lib/erros";
 
 const EQUIPE = [Papel.ADMIN, Papel.OPERADOR] as const;
@@ -96,5 +102,22 @@ describe("cancelamento do procedimento", () => {
     ]) {
       expect(podeCancelarAto(status)).toBe(false);
     }
+  });
+});
+
+describe("arquivos da sessão (gravação do Zoom) só para a equipe — 12/2026", () => {
+  it("equipe vê todos os documentos", () => {
+    expect(filtroDeDocumentos(Papel.ADMIN)).toEqual({});
+    expect(filtroDeDocumentos(Papel.OPERADOR)).toEqual({});
+  });
+
+  it("Interessado e procurador não veem vídeo, chat nem transcrição da sessão", () => {
+    for (const papel of [Papel.PARTE, Papel.PROCURADOR]) {
+      expect(filtroDeDocumentos(papel)).toEqual({
+        tipo: { notIn: ["GRAVACAO_SESSAO", "CONVERSA_SESSAO", "TRANSCRICAO_SESSAO"] },
+      });
+    }
+    expect(TIPOS_SO_DA_EQUIPE).not.toContain("ATA");
+    expect(TIPOS_SO_DA_EQUIPE).not.toContain("ASSINADO_COM_COMPROVANTES");
   });
 });

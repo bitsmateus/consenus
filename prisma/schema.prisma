@@ -345,6 +345,21 @@ enum TipoDocumento {
   /// verificação, e o comprovante é o arquivo autenticado da AR Online.
   CARTA_COM_COMPROVANTE
   DOCUMENTO_ASSINADO
+  /// Histórico de atividades do documento na ZapSign (quem abriu, quem assinou,
+  /// quando, como se identificou), no PDF que a própria ZapSign emite. É o
+  /// comprovante das assinaturas. Pedido do cliente em 12/2026.
+  HISTORICO_ASSINATURA
+  /// Documento único da assinatura: o PDF assinado, o histórico da ZapSign e a
+  /// página de validação da assinatura digital, num arquivo só. Pedido do
+  /// cliente em 12/2026. É cópia de conveniência: o assinado original continua
+  /// no repositório, e só ele leva a assinatura digital da ZapSign.
+  ASSINADO_COM_COMPROVANTES
+  /// Arquivos da Sessão Privada de Conciliação trazidos do Zoom (gravação em
+  /// nuvem). Pedido do cliente em 12/2026. Só a equipe da câmara vê: o acesso
+  /// dos Interessados e procuradores depende de decisão do cliente.
+  GRAVACAO_SESSAO // vídeo (MP4)
+  CONVERSA_SESSAO // chat da reunião (TXT)
+  TRANSCRICAO_SESSAO // transcrição do áudio (VTT)
   OUTRO
 
   // Termo de Encerramento (CO-TE), Notificação (CO-NT) e Memorando (CO-MEM)
@@ -377,6 +392,11 @@ model Documento {
   enviadoPorId String?
   enviadoPor   Usuario? @relation("DocumentoEnviadoPor", fields: [enviadoPorId], references: [id])
 
+  /// Identificador do arquivo na plataforma de onde veio — hoje, o id do
+  /// arquivo da gravação no Zoom. Único: o aviso repetido e o botão "Buscar
+  /// gravação" não arquivam o mesmo arquivo duas vezes.
+  idExterno String? @unique
+
   envios           Envio[]
   comprovanteDe    Envio[] @relation("ComprovanteDoEnvio")
   documentoUnicoDe Envio[] @relation("DocumentoUnicoDoEnvio")
@@ -385,6 +405,10 @@ model Documento {
   emAssinatura       OperacaoAssinatura? @relation("DocumentoEmAssinatura")
   /// quando este documento É o PDF assinado que voltou
   assinaturaDeOrigem OperacaoAssinatura? @relation("DocumentoAssinadoDaOperacao")
+  /// quando este documento É o histórico da ZapSign de uma assinatura
+  historicoDaOperacao OperacaoAssinatura? @relation("HistoricoDaOperacao")
+  /// quando este documento É o assinado com os comprovantes, num PDF só
+  documentoUnicoDaOperacao OperacaoAssinatura? @relation("DocumentoUnicoDaOperacao")
 
   /// Retificação da Ata (pedido do cliente em 29/10): a ata errada não é
   /// apagada nem alterada — fica no repositório apontando para a que a
@@ -503,6 +527,21 @@ model OperacaoAssinatura {
   /// o PDF assinado, depois de baixado e guardado
   assinadoId String?    @unique
   assinado   Documento? @relation("DocumentoAssinadoDaOperacao", fields: [assinadoId], references: [id])
+
+  /// Comprovantes da assinatura (pedido do cliente em 12/2026), só ZapSign:
+  /// o histórico de atividades que ela emite em PDF…
+  historicoId String?    @unique
+  historico   Documento? @relation("HistoricoDaOperacao", fields: [historicoId], references: [id])
+  /// …e o PDF único: assinado + histórico + página de validação.
+  documentoUnicoId String?    @unique
+  documentoUnico   Documento? @relation("DocumentoUnicoDaOperacao", fields: [documentoUnicoId], references: [id])
+  /// Resultado da validação da assinatura digital do PDF assinado, feita pela
+  /// API da ZapSign. null = ainda não validado.
+  assinaturaValida Boolean?
+  /// o que o validador respondeu (mensagem, autoridade, certificado e data),
+  /// em JSON — ver lerValidacaoGuardada em comprovantes-da-assinatura.ts
+  validacaoDetalhe String?
+  validadaEm       DateTime? @db.Timestamptz(3)
 
   /// última falha técnica, para o operador saber o que aconteceu
   ultimoErro String?

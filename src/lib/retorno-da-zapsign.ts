@@ -12,6 +12,10 @@
  */
 import { StatusAssinatura, TipoEvento } from "@prisma/client";
 import { arquivarAssinado } from "./arquivar-assinado";
+import {
+  tentarGerarComprovantesDaAssinatura,
+  type DependenciasDosComprovantes,
+} from "./comprovantes-da-assinatura";
 import { db } from "./db";
 import { baixarAssinado, consultarDocumento, type DocumentoNaZapSign } from "./zapsign";
 
@@ -33,6 +37,7 @@ export async function sincronizarEnvioDaZapSign(
   dependencias: {
     consultar?: (token: string) => Promise<DocumentoNaZapSign>;
     baixar?: (token: string) => Promise<{ conteudo: Buffer }>;
+    comprovantes?: DependenciasDosComprovantes;
   } = {}
 ): Promise<ResultadoDaSincronizacao> {
   if (ENCERRADOS.includes(envio.status)) return "sem_mudanca";
@@ -88,6 +93,9 @@ export async function sincronizarEnvioDaZapSign(
 
   if (documento.situacao === "assinado") {
     await arquivarAssinado(envio.id, baixar, "webhook ZapSign");
+    // o histórico, a validação e o PDF único (pedido do cliente em 12/2026);
+    // nunca derruba o arquivamento, que já está feito
+    await tentarGerarComprovantesDaAssinatura(envio.id, null, dependencias.comprovantes);
     return "arquivado";
   }
 

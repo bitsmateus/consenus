@@ -75,8 +75,12 @@ escopos que dão essas duas permissões, na visão de administrador:
 A Zoom migrou para os nomes granulares; sua conta vai mostrar um formato ou o
 outro. Se aparecer só o granular, marque os três da coluna da direita.
 
-**Não conceda mais do que isso.** O app não precisa de usuários, gravações,
-relatórios nem webinars.
+Para trazer a **gravação da sessão** para o sistema (seção 9), acrescente o
+escopo de leitura de gravação: `cloud_recording:read:recording:admin`
+(granular) ou `recording:read:admin` (clássico).
+
+**Não conceda mais do que isso.** O app não precisa de usuários, relatórios
+nem webinars.
 
 ## 6. Ativar
 
@@ -108,6 +112,36 @@ Salve e faça o **redeploy**. As três também estão em `.env.example`.
 
 Se der errado, a linha do tempo mostra o aviso de que os dados precisam ser
 informados por fora, e o log do container traz o motivo em `[zoom]`.
+
+## 9. Gravação da sessão (opcional)
+
+Para a gravação, a conversa (chat) e a transcrição de cada sessão chegarem
+sozinhas ao procedimento. Exige **plano pago com gravação em nuvem**. Detalhes
+em `docs/15-gravacao-da-sessao.md`.
+
+1. Confira o escopo de gravação da seção 5.
+2. Aba **Feature** → ligue **Event Subscriptions** → **Add Event Subscription**.
+3. Nome: `Gravação da sessão`. **Event notification endpoint URL**:
+   `https://<endereço do sistema>/api/webhooks/zoom`.
+4. **Add Events** → **Recording** → marque **All Recordings have completed** e
+   **Recording transcript files have completed**.
+5. Copie o **Secret Token** que aparece na mesma aba e coloque no EasyPanel:
+   ```
+   ZOOM_WEBHOOK_SECRET_TOKEN=...
+   ```
+   Faça o redeploy **antes** do passo seguinte.
+6. Clique em **Validate** ao lado da URL. O sistema responde ao desafio do Zoom
+   sozinho; se falhar, confira o token e se o redeploy terminou.
+7. **Save**.
+
+Para toda sessão já nascer gravando em nuvem, sem o conciliador precisar
+clicar em "Gravar", acrescente `ZOOM_GRAVACAO_AUTOMATICA=1`. Vem desligado de
+propósito: gravar é decisão da câmara, e as partes precisam ser avisadas.
+
+Para conferir: depois de uma sessão de teste gravada em nuvem, espere o Zoom
+processar (costuma levar de minutos a uma hora) e abra o procedimento. O cartão
+**Gravação da sessão** deve listar vídeo, conversa e transcrição. Se não
+listar, o botão **Buscar gravação no Zoom** tenta de novo e diz o motivo.
 
 ---
 

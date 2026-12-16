@@ -1,10 +1,19 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ModalidadeSessao, Papel, PapelNoAto, StatusAto } from "@prisma/client";
+import {
+  ModalidadeSessao,
+  Papel,
+  PapelNoAto,
+  ProvedorAssinatura,
+  StatusAto,
+  TipoDocumento,
+} from "@prisma/client";
 import { removerParte } from "@/acoes/atos";
 import { CabecalhoDePagina } from "@/components/ui/cabecalho-de-pagina";
 import { Etiqueta } from "@/components/ui/etiqueta";
-import { ESTADOS_FINAIS } from "@/lib/autorizacao";
+import { ESTADOS_FINAIS, ESTADOS_LIBERADOS, TIPOS_SO_DA_EQUIPE } from "@/lib/autorizacao";
+import { formatarTamanho } from "@/lib/mime";
+import { videoconferenciaAtiva } from "@/lib/zoom";
 import { buscarAto, listarPessoas } from "@/lib/consultas";
 import { formatarDocumento } from "@/lib/documentos";
 import {
@@ -26,6 +35,8 @@ import { ObservacoesDoProcedimento } from "./observacoes-do-procedimento";
 import { FormularioDeVinculo } from "./vinculos";
 import { SecaoDeDocumentos } from "./secao-documentos";
 import { assinaturaEletronicaAtiva, zapsignLigada } from "@/lib/provedor-de-assinatura";
+import { lerValidacaoGuardada, resumoDaValidacao } from "@/lib/validacao-da-assinatura";
+import { zapsignAtiva } from "@/lib/zapsign";
 import { envioAutomaticoAtivo } from "@/lib/ar-online";
 import { podeReenviarPelaZapSign } from "@/lib/reenvio-de-assinatura";
 import { SecaoDeFluxo } from "./secao-fluxo";
@@ -33,6 +44,13 @@ import { AgendaDoProcedimento } from "./agenda";
 import { SalaDaVideoconferencia } from "./sala";
 import { TituloDoProcedimento } from "./titulo";
 import { ExcluirProcedimento } from "./excluir";
+import { GravacaoDaSessao } from "./gravacao";
+
+const ROTULO_ARQUIVO_DA_SESSAO: Partial<Record<TipoDocumento, string>> = {
+  GRAVACAO_SESSAO: "Vídeo da sessão",
+  CONVERSA_SESSAO: "Conversa (chat)",
+  TRANSCRICAO_SESSAO: "Transcrição",
+};
 
 export const metadata = { title: "Procedimento — Consensus One" };
 
@@ -67,6 +85,10 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
   const temVideo =
     ato.modalidade === ModalidadeSessao.VIDEOCONFERENCIA ||
     ato.modalidade === ModalidadeSessao.HIBRIDA;
+
+  const arquivosDaSessao = ato.documentos.filter((d) => TIPOS_SO_DA_EQUIPE.includes(d.tipo));
+  // a gravação existe depois da sessão; antes disso o quadro não tem o que mostrar
+  const sessaoRealizada = ESTADOS_LIBERADOS.includes(ato.status);
 
   const prazo = ato.prazoDocumentacaoAte;
   const situacao = prazo ? situacaoDoPrazo(prazo) : null;
@@ -115,7 +137,10 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
         </div>
 
         <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-6 lg:col-span-2">
+          {/* min-w-0: sem ele, item de grade não encolhe abaixo do conteúdo, e o
+              nome de arquivo comprido (que tem reticências) alargava a página
+              no celular */}
+          <div className="min-w-0 space-y-6 lg:col-span-2">
             {/* ---------------------------------------------- interessados */}
             <section>
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-carvao-500">
@@ -239,6 +264,27 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
                       temAssinado: Boolean(doc.emAssinatura.assinadoId),
                       ultimoErro: doc.emAssinatura.ultimoErro,
                       podeReenviarPelaZapSign: podeReenviarPelaZapSign(doc.emAssinatura, zapsignLigada()),
+                      comprovantes:
+                        doc.emAssinatura.provedor === ProvedorAssinatura.ZAPSIGN
+                          ? {
+                              assinadoId: doc.emAssinatura.assinadoId,
+                              historicoId: doc.emAssinatura.historicoId,
+                              documentoUnicoId: doc.emAssinatura.documentoUnicoId,
+                              validacao:
+                                doc.emAssinatura.assinaturaValida === null
+                                  ? null
+                                  : {
+                                      valida: doc.emAssinatura.assinaturaValida,
+                                      resumo: resumoDaValidacao(
+                                        lerValidacaoGuardada(
+                                          doc.emAssinatura.assinaturaValida,
+                                          doc.emAssinatura.validacaoDetalhe
+                                        )
+                                      ),
+                                    },
+                              podeGerar: zapsignAtiva(),
+                            }
+                          : null,
                     }
                   : null,
               }))}
@@ -276,7 +322,7 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
           </div>
 
           {/* ---------------------------------------------- painel lateral */}
-          <aside className="space-y-4">
+          <aside className="min-w-0 space-y-4">
             <div className="rounded-lg border border-carvao-100 bg-white p-4">
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-carvao-500">
                 Agenda
@@ -331,6 +377,19 @@ export default async function PaginaDoAto({ params }: { params: Promise<{ id: st
                 </div>
               )}
             </div>
+
+            {/* gravação da sessão, trazida do Zoom (pedido do cliente em 12/2026) */}
+            {equipe && (arquivosDaSessao.length > 0 || (ato.idReuniao && sessaoRealizada)) && (
+              <GravacaoDaSessao
+                atoId={ato.id}
+                arquivos={arquivosDaSessao.map((d) => ({
+                  id: d.id,
+                  rotulo: ROTULO_ARQUIVO_DA_SESSAO[d.tipo] ?? d.nomeArquivo,
+                  detalhe: `${formatarTamanho(d.tamanhoBytes)} · ${formatarDataHora(d.criadoEm)}`,
+                }))}
+                podeBuscar={Boolean(ato.idReuniao) && videoconferenciaAtiva()}
+              />
+            )}
 
             {prazo && (
               <div className="rounded-lg border border-carvao-100 bg-white p-4">

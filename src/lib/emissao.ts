@@ -33,6 +33,20 @@ export async function urlDeVerificacao(): Promise<string> {
   );
 }
 
+/**
+ * Aplica o timbrado com o autenticador de um código JÁ EXISTENTE. Para folha
+ * que acompanha um documento emitido sem ser um documento novo — a página de
+ * validação da assinatura aponta para o código da Ata ou do Termo validado.
+ */
+export async function timbrarComCodigoExistente(html: string, codigo: string): Promise<string> {
+  const url = await urlDeVerificacao();
+  const qr = await QRCode.toDataURL(`${url}?codigo=${encodeURIComponent(codigo)}`, {
+    margin: 0,
+    width: 240,
+  });
+  return timbrar(html, { codigo, qrDataUri: qr, urlVerificacao: url });
+}
+
 export type ResultadoDaEmissao = { documentoId: string; codigo: string };
 
 export async function emitirDocumento(params: {

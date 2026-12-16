@@ -5,7 +5,7 @@
  * runtime, não lê sessão. É a regra mais sensível do sistema e precisa ser
  * testável isoladamente. Quem amarra isso à sessão do usuário é `sessao.ts`.
  */
-import { PapelNoAto, Papel, type Prisma, StatusAto } from "@prisma/client";
+import { PapelNoAto, Papel, type Prisma, StatusAto, TipoDocumento } from "@prisma/client";
 import { SemPermissao } from "./erros";
 
 /** Estados em que o acesso externo aos documentos está liberado. */
@@ -83,4 +83,22 @@ export function montarFiltroDeAtos(usuario: UsuarioAutorizavel): Prisma.AtoWhere
       },
     },
   };
+}
+
+/**
+ * Documentos que só a equipe da câmara vê, mesmo depois da sessão: os
+ * arquivos da gravação trazidos do Zoom (vídeo, chat e transcrição). Pedido do
+ * cliente em 12/2026; liberar para Interessados e procuradores é decisão dele,
+ * por envolver imagem e voz das partes (LGPD), e ainda não foi tomada.
+ */
+export const TIPOS_SO_DA_EQUIPE: TipoDocumento[] = [
+  TipoDocumento.GRAVACAO_SESSAO,
+  TipoDocumento.CONVERSA_SESSAO,
+  TipoDocumento.TRANSCRICAO_SESSAO,
+];
+
+/** Filtro de documento por perfil. Some com o que só a equipe vê. */
+export function filtroDeDocumentos(papel: Papel): Prisma.DocumentoWhereInput {
+  if (papel === Papel.ADMIN || papel === Papel.OPERADOR) return {};
+  return { tipo: { notIn: TIPOS_SO_DA_EQUIPE } };
 }

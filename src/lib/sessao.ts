@@ -16,6 +16,8 @@ import { montarFiltroDeAtos } from "./autorizacao";
 import { SemPermissao } from "./erros";
 
 export {
+  filtroDeDocumentos,
+  TIPOS_SO_DA_EQUIPE,
   ESTADOS_LIBERADOS,
   ESTADOS_FINAIS,
   montarFiltroDeAtos,

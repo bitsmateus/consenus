@@ -10,7 +10,7 @@ import { apenasDigitos, formatarDocumento } from "@/lib/documentos";
 import { ROTULO_TIPO_PROCURADOR, formatarDataHora } from "@/lib/formato";
 import { formatarTamanho } from "@/lib/mime";
 import { inicioDoDiaOuIndefinido } from "@/lib/prazos";
-import { exigirUsuario, filtroDeAtosVisiveis } from "@/lib/sessao";
+import { exigirUsuario, filtroDeAtosVisiveis, filtroDeDocumentos } from "@/lib/sessao";
 
 export const metadata = { title: "Documentos — Consensus One" };
 
@@ -24,6 +24,11 @@ const ROTULO: Record<TipoDocumento, string> = {
   COMPROVANTE_ENTREGA: "Comprovante de entrega",
   CARTA_COM_COMPROVANTE: "Carta-Convite com comprovante de entrega",
   DOCUMENTO_ASSINADO: "Documento assinado",
+  HISTORICO_ASSINATURA: "Histórico da assinatura (ZapSign)",
+  ASSINADO_COM_COMPROVANTES: "Assinado com comprovantes",
+  GRAVACAO_SESSAO: "Gravação da sessão",
+  CONVERSA_SESSAO: "Conversa da sessão (chat)",
+  TRANSCRICAO_SESSAO: "Transcrição da sessão",
   OUTRO: "Outro",
 };
 
@@ -83,7 +88,7 @@ export default async function PaginaDeDocumentos({
 }: {
   searchParams: Promise<Busca>;
 }) {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const filtrosDaUrl = await searchParams;
 
   // o filtro de visibilidade decide quais procedimentos existem para este
@@ -104,7 +109,13 @@ export default async function PaginaDeDocumentos({
 
   // sem o procurador: alimenta a contagem dos chips "por procurador" — se
   // entrasse aqui, escolher um procurador zeraria a contagem dos outros
-  const condicoesComuns: Prisma.DocumentoWhereInput[] = [{ ato: visiveis }];
+  // a gravação da sessão só a equipe vê (filtroDeDocumentos). Dentro de um
+  // AND de propósito: a contagem por tipo, abaixo, descarta as condições com
+  // a chave "tipo" — e esta não pode cair
+  const condicoesComuns: Prisma.DocumentoWhereInput[] = [
+    { ato: visiveis },
+    { AND: [filtroDeDocumentos(usuario.papel)] },
+  ];
   if (filtrosDaUrl.busca?.trim()) condicoesComuns.push(filtroDeBusca(filtrosDaUrl.busca.trim()));
   if (tipo) condicoesComuns.push({ tipo });
   if (inicio || fim) {

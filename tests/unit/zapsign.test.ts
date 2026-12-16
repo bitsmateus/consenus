@@ -15,7 +15,11 @@ import {
   modoDeAutenticacao,
   tokenDoWebhookConfere,
   urlDoWebhook,
+  enderecoDoArquivoNaResposta,
+  interpretarValidacao,
+  pareceSerPdf,
 } from "@/lib/zapsign";
+import { guardarValidacao, lerValidacaoGuardada, resumoDaValidacao } from "@/lib/validacao-da-assinatura";
 
 const PDF = Buffer.from("%PDF-1.4 teste");
 
@@ -244,5 +248,65 @@ describe("reenvio pela ZapSign do que ficou pendente na D4Sign", () => {
 
   it("envio que já é da ZapSign não se reenvia por aqui", () => {
     expect(podeReenviarPelaZapSign({ provedor: ProvedorAssinatura.ZAPSIGN, status: "AGUARDANDO" }, true)).toBe(false);
+  });
+});
+
+describe("comprovantes da assinatura (pedido do cliente em 12/2026)", () => {
+  it("lê a resposta do validador: válida, com autoridade e certificado", () => {
+    expect(
+      interpretarValidacao({
+        isValid: true,
+        message: "Document signed correctly (CN=ZAPSIGN)",
+        authority: "AC Certisign Multipla G7",
+        signingDate: "05/20/2025 20:56:55",
+        commonName: "ZAPSIGN PROCESSAMENTO DE DADOS LTDA",
+      })
+    ).toEqual({
+      valida: true,
+      mensagem: "Document signed correctly (CN=ZAPSIGN)",
+      autoridade: "AC Certisign Multipla G7",
+      certificado: "ZAPSIGN PROCESSAMENTO DE DADOS LTDA",
+      dataDaAssinatura: "05/20/2025 20:56:55",
+    });
+  });
+
+  it("só é válida com isValid === true; resposta estranha conta como não confirmada", () => {
+    expect(interpretarValidacao({ isValid: "true" }).valida).toBe(false);
+    expect(interpretarValidacao(null)).toMatchObject({ valida: false, autoridade: null });
+    expect(interpretarValidacao({ isValid: false, message: "Document does not contain digital signatures" }).mensagem).toBe(
+      "Document does not contain digital signatures"
+    );
+  });
+
+  it("reconhece PDF pelo cabeçalho, não pelo tipo que a resposta declara", () => {
+    expect(pareceSerPdf(Buffer.from("%PDF-1.7\n..."))).toBe(true);
+    expect(pareceSerPdf(Buffer.from('{"url":"https://x"}'))).toBe(false);
+    expect(pareceSerPdf(Buffer.from("<html>"))).toBe(false);
+  });
+
+  it("acha o link do histórico quando a ZapSign responde JSON em vez do PDF; só https", () => {
+    expect(enderecoDoArquivoNaResposta('{"url":"https://zapsign.test/log.pdf"}')).toBe("https://zapsign.test/log.pdf");
+    expect(enderecoDoArquivoNaResposta('"https://zapsign.test/log.pdf"')).toBe("https://zapsign.test/log.pdf");
+    expect(enderecoDoArquivoNaResposta('{"url":"http://zapsign.test/log.pdf"}')).toBeNull();
+    expect(enderecoDoArquivoNaResposta("não é json")).toBeNull();
+  });
+
+  it("a validação guardada volta inteira, e o texto antigo vale como mensagem", () => {
+    const v = {
+      valida: true,
+      mensagem: "ok",
+      autoridade: "AC X",
+      certificado: "ZAPSIGN",
+      dataDaAssinatura: "01/01/2027 10:00:00",
+    };
+    expect(lerValidacaoGuardada(true, guardarValidacao(v))).toEqual(v);
+    expect(lerValidacaoGuardada(false, "texto solto")).toEqual({
+      valida: false,
+      mensagem: "texto solto",
+      autoridade: null,
+      certificado: null,
+      dataDaAssinatura: null,
+    });
+    expect(resumoDaValidacao(v)).toBe("ok · Autoridade certificadora: AC X · Certificado: ZAPSIGN · Assinado em: 01/01/2027 10:00:00");
   });
 });

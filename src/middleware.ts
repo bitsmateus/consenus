@@ -4,7 +4,7 @@ import { configuracaoDeAutenticacao } from "@/auth.config";
 
 /**
  * Proteção de rotas. Públicas: /entrar, /verificar, os endpoints do Auth.js e
- * os webhooks da assinatura eletrônica e do AR digital.
+ * os webhooks da assinatura eletrônica, do AR digital e do Zoom.
  * A autorização fina (quem vê qual ato) NÃO acontece aqui — está em
  * src/lib/sessao.ts, no servidor, a cada consulta. Ver CLAUDE.md, regra 2.
  *
@@ -31,6 +31,10 @@ function ehPublica(pathname: string): boolean {
     // Authorization e, sobretudo, o fato de o aviso não virar conteúdo:
     // o laudo é buscado na API deles pelo protocolo já gravado aqui.
     pathname.startsWith("/api/webhooks/ar-online") ||
+    // Webhook do Zoom (gravação da sessão), mesma razão. O aviso do Zoom é
+    // assinado (HMAC com carimbo de tempo), conferido dentro da rota; e os
+    // arquivos vêm da API dele, com a chave da câmara.
+    pathname === "/api/webhooks/zoom" ||
     // API do agente de IA. Quem chama é o n8n, sem sessão de usuário: a defesa
     // é o token Bearer conferido dentro de cada rota (src/lib/api-ia.ts).
     pathname.startsWith("/api/ia/")

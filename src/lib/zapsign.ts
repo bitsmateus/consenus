@@ -12,6 +12,9 @@
  *   detalhar   GET  /docs/{token}/          status, signatários, signed_file
  *   cancelar   POST /refuse/                exige o cabeçalho User-Agent
  *   plano      GET  /info-plan/             só leitura, não gasta documento
+ *   histórico  GET  /docs/signer-log/{token}?download_pdf=true
+ *                                           histórico de atividades em PDF
+ *   validar    POST /validate-pdf-signature confere a assinatura digital do PDF
  *
  * Diferenças da D4Sign que mudam o desenho, e que custam caro se esquecidas:
  *
@@ -75,7 +78,7 @@ export class ErroDaZapSign extends Error {
   }
 }
 
-type Etapa = "criar" | "consultar" | "baixar" | "cancelar" | "plano";
+type Etapa = "criar" | "consultar" | "baixar" | "cancelar" | "plano" | "historico" | "validar";
 
 const ROTULO_DA_ETAPA: Record<Etapa, string> = {
   criar: "na criação do documento",
@@ -83,6 +86,8 @@ const ROTULO_DA_ETAPA: Record<Etapa, string> = {
   baixar: "no download do assinado",
   cancelar: "no cancelamento",
   plano: "na consulta do plano",
+  historico: "no download do histórico de atividades",
+  validar: "na validação da assinatura digital",
 };
 
 async function chamar(
@@ -325,6 +330,124 @@ export async function consultarPlano(): Promise<PlanoDaZapSign> {
     creditos: typeof dados.number_of_credits === "number" ? dados.number_of_credits : null,
     situacao: String(dados.status ?? ""),
   };
+}
+
+// ------------------------------------------------- comprovantes da assinatura
+
+/** O PDF começa com "%PDF-": o resto (JSON, HTML de erro) não é PDF. */
+export function pareceSerPdf(conteudo: Buffer): boolean {
+  return conteudo.subarray(0, 5).toString("latin1") === "%PDF-";
+}
+
+/**
+ * Baixa o histórico de atividades do documento em PDF: quem abriu, quem
+ * assinou, quando e como se identificou. É o comprovante das assinaturas que a
+ * própria ZapSign emite (pedido do cliente em 12/2026).
+ *
+ * A documentação só mostra a imagem do PDF, sem dizer se a resposta é o
+ * arquivo ou um link para ele. Os dois casos são aceitos: se vier JSON com um
+ * endereço, baixa-se o arquivo dali, na hora.
+ */
+export async function baixarHistorico(tokenDoDocumento: string): Promise<Buffer> {
+  const resposta = await fetch(
+    `${base()}/docs/signer-log/${encodeURIComponent(tokenDoDocumento)}?download_pdf=true`,
+    {
+      headers: { Authorization: `Bearer ${token()}`, "User-Agent": AGENTE },
+      signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+    }
+  );
+  const conteudo = Buffer.from(await resposta.arrayBuffer());
+  if (!resposta.ok) {
+    throw new ErroDaZapSign(resposta.status, conteudo.toString("utf8").slice(0, 300), "historico");
+  }
+  if (pareceSerPdf(conteudo)) return conteudo;
+
+  const endereco = enderecoDoArquivoNaResposta(conteudo.toString("utf8"));
+  if (!endereco) {
+    throw new ErroDaZapSign(200, conteudo.toString("utf8").slice(0, 300), "historico", "A ZapSign não devolveu o histórico em PDF.");
+  }
+  const arquivo = await fetch(endereco, { signal: AbortSignal.timeout(TEMPO_LIMITE_MS) });
+  const pdf = Buffer.from(await arquivo.arrayBuffer());
+  if (!arquivo.ok || !pareceSerPdf(pdf)) {
+    throw new ErroDaZapSign(arquivo.status, "", "historico", "O histórico de atividades baixado não é um PDF.");
+  }
+  if (pdf.length > TAMANHO_MAXIMO_DO_ASSINADO) {
+    throw new ErroDaZapSign(200, "", "historico", "O histórico de atividades passou do tamanho máximo esperado.");
+  }
+  return pdf;
+}
+
+/** Procura um link https num JSON de resposta, em qualquer campo de primeiro nível. */
+export function enderecoDoArquivoNaResposta(texto: string): string | null {
+  try {
+    const dados = JSON.parse(texto) as unknown;
+    if (typeof dados === "string") return /^https:\/\//.test(dados) ? dados : null;
+    if (!dados || typeof dados !== "object") return null;
+    for (const valor of Object.values(dados as Record<string, unknown>)) {
+      if (typeof valor === "string" && /^https:\/\//.test(valor)) return valor;
+    }
+  } catch {
+    // não é JSON
+  }
+  return null;
+}
+
+export type ValidacaoDaAssinatura = {
+  valida: boolean;
+  mensagem: string;
+  /** autoridade certificadora que emitiu o certificado, ex. "AC Certisign Multipla G7" */
+  autoridade: string | null;
+  /** titular do certificado que assinou o PDF, ex. "ZAPSIGN PROCESSAMENTO DE DADOS LTDA" */
+  certificado: string | null;
+  /** data da assinatura digital, como o validador escreve */
+  dataDaAssinatura: string | null;
+};
+
+/** Lê a resposta do validador. Função pura, para testar sem rede. */
+export function interpretarValidacao(dados: unknown): ValidacaoDaAssinatura {
+  const d = (dados ?? {}) as Record<string, unknown>;
+  const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null);
+  return {
+    valida: d.isValid === true,
+    mensagem: texto(d.message) ?? (d.isValid === true ? "Assinatura digital válida." : "O validador não confirmou a assinatura."),
+    autoridade: texto(d.authority),
+    certificado: texto(d.commonName),
+    dataDaAssinatura: texto(d.signingDate),
+  };
+}
+
+/**
+ * Confere a assinatura digital do PDF assinado pelo validador da ZapSign:
+ * se o arquivo tem assinatura, se ela cobre o documento inteiro e se o
+ * certificado é o da ZapSign. Não gasta documento.
+ *
+ * "Inválida" não é erro técnico: volta como resultado, para ficar registrado.
+ * Só falha de rede ou resposta ilegível sobem como exceção.
+ */
+export async function validarAssinaturaDoPdf(pdf: Buffer, nome: string): Promise<ValidacaoDaAssinatura> {
+  const formulario = new FormData();
+  formulario.append("file", new Blob([new Uint8Array(pdf)], { type: "application/pdf" }), nome);
+
+  const resposta = await fetch(`${base()}/validate-pdf-signature`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token()}`, "User-Agent": AGENTE, Accept: "application/json" },
+    body: formulario,
+    signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+  });
+  const texto = await resposta.text();
+
+  let dados: unknown;
+  try {
+    dados = texto ? JSON.parse(texto) : {};
+  } catch {
+    throw new ErroDaZapSign(resposta.status, texto, "validar", "O validador da ZapSign respondeu algo que não é JSON.");
+  }
+  // o validador responde 4xx com isValid=false para PDF sem assinatura: é resultado
+  if (dados && typeof dados === "object" && "isValid" in (dados as object)) {
+    return interpretarValidacao(dados);
+  }
+  if (!resposta.ok) throw new ErroDaZapSign(resposta.status, texto, "validar");
+  throw new ErroDaZapSign(resposta.status, texto, "validar", "O validador da ZapSign não disse se a assinatura é válida.");
 }
 
 // ------------------------------------------------------------------- webhook

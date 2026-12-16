@@ -22,20 +22,32 @@ vi.mock("@/auth", () => ({ auth: vi.fn(async () => (sessao ? { user: sessao } : 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Map()) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
-vi.mock("@/lib/pdf", () => ({ gerarPdf: vi.fn(async () => Buffer.from("%PDF-ata")) }));
+/** PDF de verdade, com tantas páginas, para o PDF único poder juntar */
+async function pdfDePaginas(paginas: number): Promise<Buffer> {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < paginas; i++) pdf.addPage();
+  return Buffer.from(await pdf.save());
+}
+
+vi.mock("@/lib/pdf", () => ({ gerarPdf: vi.fn(async () => pdfDePaginas(1)) }));
+
+/** o bucket simulado: o que foi enviado volta no download; o resto é a ata (1 página) */
+const bucket = vi.hoisted(() => new Map<string, Buffer>());
 vi.mock("@/lib/storage", () => ({
   montarChave: vi.fn((atoId: string, pasta: string, nome: string) => `atos/${atoId}/${pasta}/${nome}`),
-  baixarArquivo: vi.fn(async () => Buffer.from("%PDF-ata")),
-  enviarArquivo: vi.fn(async (p: { chave: string; conteudo: Buffer }) => ({
-    chave: p.chave,
-    hashSha256: "hash-assinado",
-    tamanhoBytes: p.conteudo.length,
-  })),
+  baixarArquivo: vi.fn(async (chave: string) => bucket.get(chave) ?? (await pdfDePaginas(1))),
+  calcularHash: vi.fn(() => "hash-de-teste"),
+  enviarArquivo: vi.fn(async (p: { chave: string; conteudo: Buffer }) => {
+    bucket.set(p.chave, p.conteudo);
+    return { chave: p.chave, hashSha256: "hash-assinado", tamanhoBytes: p.conteudo.length };
+  }),
 }));
 
 const { db } = await import("@/lib/db");
 const { gerarAta, retificarAta } = await import("@/acoes/fluxo");
-const { enviarParaAssinatura, reenviarPelaZapSign } = await import("@/acoes/assinaturas");
+const { enviarParaAssinatura, reenviarPelaZapSign, gerarComprovantesDaAssinaturaDoDocumento } =
+  await import("@/acoes/assinaturas");
 const { POST: webhookZapSign } = await import("@/app/api/webhooks/zapsign/[token]/route");
 
 // ------------------------------------------------------- ZapSign simulada
@@ -45,6 +57,15 @@ let chamadas: Chamada[] = [];
 /** estado do documento "lá na ZapSign", por token */
 const naZapSign = new Map<string, { status: string; signers: { name: string; email: string; status: string }[] }>();
 let proximoToken = 0;
+/** o que o validador da ZapSign responde, e se o histórico está disponível */
+let respostaDoValidador: Record<string, unknown> = {
+  isValid: true,
+  message: "Document signed correctly (CN=ZAPSIGN)",
+  authority: "AC Certisign Multipla G7",
+  signingDate: "12/16/2026 14:00:00",
+  commonName: "ZAPSIGN PROCESSAMENTO DE DADOS LTDA",
+};
+let historicoDisponivel = true;
 
 function respostaJson(dados: unknown, status = 200) {
   return new Response(JSON.stringify(dados), { status, headers: { "Content-Type": "application/json" } });
@@ -54,7 +75,8 @@ const fetchSimulado = vi.fn(async (entrada: string | URL | Request, init?: Reque
   const url = String(entrada);
   const metodo = init?.method ?? "GET";
   const cabecalhos = new Headers(init?.headers);
-  const corpo = init?.body ? JSON.parse(String(init.body)) : null;
+  const corpo =
+    init?.body && typeof init.body === "string" ? JSON.parse(init.body) : (init?.body ?? null);
   chamadas.push({ url, metodo, corpo, autorizacao: cabecalhos.get("authorization") });
 
   if (url.includes("d4sign.com.br")) {
@@ -62,9 +84,24 @@ const fetchSimulado = vi.fn(async (entrada: string | URL | Request, init?: Reque
     return url.includes("/cancel") ? respostaJson({ message: "ok" }) : respostaJson({}, 500);
   }
   if (url.startsWith("https://arquivos.zapsign.test/")) {
-    return new Response(Buffer.from("%PDF-assinado"), { status: 200 });
+    return new Response(new Uint8Array(await pdfDePaginas(2)), { status: 200 });
   }
   const caminho = url.replace("https://api.zapsign.com.br/api/v1", "");
+
+  if (caminho.startsWith("/docs/signer-log/") && metodo === "GET") {
+    if (!historicoDisponivel) return respostaJson({ detail: "instável" }, 503);
+    return new Response(new Uint8Array(await pdfDePaginas(1)), {
+      status: 200,
+      headers: { "Content-Type": "application/pdf" },
+    });
+  }
+  if (caminho === "/validate-pdf-signature" && metodo === "POST") {
+    // o PDF vai como arquivo, no campo "file"
+    if (!(corpo instanceof FormData) || !corpo.get("file")) {
+      return respostaJson({ error: "Nenhum arquivo foi enviado." }, 400);
+    }
+    return respostaJson(respostaDoValidador, respostaDoValidador.isValid ? 200 : 400);
+  }
 
   if (caminho === "/docs/" && metodo === "POST") {
     const token = `zs-${MARCA}-${++proximoToken}`;
@@ -196,6 +233,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
   chamadas = [];
+  historicoDisponivel = true;
+  respostaDoValidador = {
+    isValid: true,
+    message: "Document signed correctly (CN=ZAPSIGN)",
+    authority: "AC Certisign Multipla G7",
+    signingDate: "12/16/2026 14:00:00",
+    commonName: "ZAPSIGN PROCESSAMENTO DE DADOS LTDA",
+  };
 });
 
 afterEach(() => fetchSimulado.mockClear());
@@ -328,6 +373,126 @@ describe("retorno (webhook) da ZapSign", () => {
     const depois = await db.operacaoAssinatura.findUniqueOrThrow({ where: { id: operacao.id } });
     expect(depois.status).toBe("FALHOU");
     expect(depois.ultimoErro).toBeTruthy();
+  });
+});
+
+describe("assinado com os comprovantes (pedido do cliente em 12/2026)", () => {
+  async function assinadaPorTodos() {
+    const enviado = await enviada();
+    const token = enviado.operacao.identificadorExterno;
+    assinar(token, `conc.${MARCA}@exemplo.test`);
+    assinar(token, `sol.${MARCA}@exemplo.test`);
+    await aviso("segredo-do-webhook", { token, event_type: "doc_signed" });
+    return enviado;
+  }
+
+  async function paginasDe(documentoId: string) {
+    const { PDFDocument } = await import("pdf-lib");
+    const doc = await db.documento.findUniqueOrThrow({ where: { id: documentoId } });
+    return (await PDFDocument.load(bucket.get(doc.chaveStorage)!)).getPageCount();
+  }
+
+  it("arquiva o histórico, valida a assinatura e junta tudo num PDF só, mantendo o original", async () => {
+    const { ato, operacao } = await assinadaPorTodos();
+
+    const depois = await db.operacaoAssinatura.findUniqueOrThrow({ where: { id: operacao.id } });
+    expect(depois.historicoId).not.toBeNull();
+    expect(depois.documentoUnicoId).not.toBeNull();
+    expect(depois.assinaturaValida).toBe(true);
+    expect(depois.validadaEm).not.toBeNull();
+    expect(JSON.parse(depois.validacaoDetalhe!)).toMatchObject({
+      autoridade: "AC Certisign Multipla G7",
+      certificado: "ZAPSIGN PROCESSAMENTO DE DADOS LTDA",
+    });
+
+    // o validador recebe o PDF assinado, com a chave da câmara no cabeçalho
+    const validacao = chamadas.find((c) => c.url.endsWith("/validate-pdf-signature"));
+    expect(validacao?.autorizacao).toBe("Bearer token-de-teste");
+    expect(chamadas.some((c) => c.url.includes("/docs/signer-log/") && c.url.includes("download_pdf=true"))).toBe(true);
+
+    // assinado (2 páginas) + histórico (1) + página de validação (1)
+    expect(await paginasDe(depois.documentoUnicoId!)).toBe(4);
+    const unico = await db.documento.findUniqueOrThrow({ where: { id: depois.documentoUnicoId! } });
+    expect(unico.tipo).toBe("ASSINADO_COM_COMPROVANTES");
+    expect(unico.emitidoPelaCamara).toBe(false);
+    expect(unico.codigoVerificacao).toBeNull();
+
+    // o assinado original continua lá, intacto e separado
+    expect(await db.documento.count({ where: { atoId: ato.id, tipo: "DOCUMENTO_ASSINADO" } })).toBe(1);
+    expect(await paginasDe(depois.assinadoId!)).toBe(2);
+    expect(await db.documento.count({ where: { atoId: ato.id, tipo: "HISTORICO_ASSINATURA" } })).toBe(1);
+  });
+
+  it("aviso repetido depois de tudo pronto não refaz nada nem chama a ZapSign de novo", async () => {
+    const { ato, operacao } = await assinadaPorTodos();
+    chamadas = [];
+    await aviso("segredo-do-webhook", { token: operacao.identificadorExterno, event_type: "doc_signed" });
+
+    expect(chamadas.some((c) => c.url.includes("signer-log") || c.url.includes("validate"))).toBe(false);
+    expect(await db.documento.count({ where: { atoId: ato.id, tipo: "ASSINADO_COM_COMPROVANTES" } })).toBe(1);
+    expect(await db.documento.count({ where: { atoId: ato.id, tipo: "HISTORICO_ASSINATURA" } })).toBe(1);
+  });
+
+  it("validador não confirma a assinatura: registra o resultado e avisa na linha do tempo", async () => {
+    respostaDoValidador = { isValid: false, message: "Document does not contain digital signatures" };
+    const { ato, operacao } = await assinadaPorTodos();
+
+    const depois = await db.operacaoAssinatura.findUniqueOrThrow({ where: { id: operacao.id } });
+    expect(depois.assinaturaValida).toBe(false);
+    // o PDF único sai assim mesmo: a página de validação registra a recusa
+    expect(depois.documentoUnicoId).not.toBeNull();
+    const alerta = await db.eventoAto.findFirst({
+      where: { atoId: ato.id, descricao: { contains: "não confirmou a assinatura digital" } },
+    });
+    expect(alerta?.descricao).toContain("Document does not contain digital signatures");
+  });
+
+  it("histórico indisponível: o assinado fica arquivado, a falha vai para a linha do tempo e o botão completa depois", async () => {
+    historicoDisponivel = false;
+    const { ato, ata, operacao } = await assinadaPorTodos();
+
+    let depois = await db.operacaoAssinatura.findUniqueOrThrow({ where: { id: operacao.id } });
+    expect(depois.status).toBe("ARQUIVADA");
+    expect(depois.assinadoId).not.toBeNull();
+    expect(depois.historicoId).toBeNull();
+    expect(depois.documentoUnicoId).toBeNull();
+    const falha = await db.eventoAto.findFirst({
+      where: { atoId: ato.id, descricao: { contains: "comprovantes da assinatura não foram gerados" } },
+    });
+    expect(falha?.descricao).toMatch(/instável|Gerar assinado \+ comprovantes/);
+
+    historicoDisponivel = true;
+    const resposta = await gerarComprovantesDaAssinaturaDoDocumento({}, formulario({ documentoId: ata.id }));
+    expect(resposta.erro).toBeUndefined();
+    expect(resposta.aviso).toMatch(/num PDF só/);
+
+    depois = await db.operacaoAssinatura.findUniqueOrThrow({ where: { id: operacao.id } });
+    expect(depois.historicoId).not.toBeNull();
+    expect(depois.documentoUnicoId).not.toBeNull();
+
+    // segundo clique: nada novo
+    const outra = await gerarComprovantesDaAssinaturaDoDocumento({}, formulario({ documentoId: ata.id }));
+    expect(outra.aviso).toMatch(/já estavam gerados/);
+    expect(await db.documento.count({ where: { atoId: ato.id, tipo: "ASSINADO_COM_COMPROVANTES" } })).toBe(1);
+  });
+
+  it("documento ainda não assinado: o botão recusa com explicação", async () => {
+    const { ata } = await enviada();
+    const resposta = await gerarComprovantesDaAssinaturaDoDocumento({}, formulario({ documentoId: ata.id }));
+    expect(resposta.erro).toMatch(/ainda não voltou assinado/);
+  });
+
+  it("perfil externo não gera comprovante", async () => {
+    const { ata } = await enviada();
+    const anteriorSessao = sessao;
+    sessao = { id: adminId, papel: Papel.PARTE, subPapelOperador: null };
+    try {
+      await expect(
+        gerarComprovantesDaAssinaturaDoDocumento({}, formulario({ documentoId: ata.id }))
+      ).rejects.toThrow(/permissão/);
+    } finally {
+      sessao = anteriorSessao;
+    }
   });
 });
 

@@ -312,7 +312,11 @@ export async function contarPorProcuracaoEm(
   return { sim, nao: total - sim };
 }
 
-export async function buscarAtoEm(where: Prisma.AtoWhereInput) {
+export async function buscarAtoEm(
+  where: Prisma.AtoWhereInput,
+  /** o que o perfil não pode ver some da lista (filtroDeDocumentos) */
+  documentosVisiveis: Prisma.DocumentoWhereInput = {}
+) {
   return db.ato.findFirst({
     where,
     include: {
@@ -330,6 +334,7 @@ export async function buscarAtoEm(where: Prisma.AtoWhereInput) {
         include: { usuario: { select: { nome: true } } },
       },
       documentos: {
+        where: documentosVisiveis,
         orderBy: { criadoEm: "desc" },
         include: {
           enviadoPor: { select: { nome: true } },
@@ -342,6 +347,10 @@ export async function buscarAtoEm(where: Prisma.AtoWhereInput) {
               assinadoId: true,
               ultimoErro: true,
               provedor: true,
+              historicoId: true,
+              documentoUnicoId: true,
+              assinaturaValida: true,
+              validacaoDetalhe: true,
             },
           },
         },

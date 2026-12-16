@@ -20,7 +20,7 @@ import {
   type FiltrosDeAtos,
 } from "./consultas-de-atos";
 import { db } from "./db";
-import { filtroDeAtosVisiveis } from "./sessao";
+import { exigirUsuario, filtroDeAtosVisiveis, filtroDeDocumentos } from "./sessao";
 
 export type { FiltrosDeAtos } from "./consultas-de-atos";
 export { listarPessoas } from "./consultas-de-atos";
@@ -71,6 +71,7 @@ export async function listarCompromissos(de: Date, ate: Date) {
 }
 
 export async function buscarAto(id: string) {
+  const usuario = await exigirUsuario();
   const filtro = await filtroDeAtosVisiveis();
-  return buscarAtoEm({ AND: [{ id }, filtro] });
+  return buscarAtoEm({ AND: [{ id }, filtro] }, filtroDeDocumentos(usuario.papel));
 }

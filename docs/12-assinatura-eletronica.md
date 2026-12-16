@@ -72,6 +72,47 @@ do corpo, lê só o `token` do documento. O estado vem sempre de
 recebeu 200: avisos repetidos não duplicam evento nem documento. Falha técnica
 responde 500, de propósito, para ela reenviar.
 
+### Assinado com os comprovantes (16/12/2026)
+
+Pedido do cliente: a Ata, o Termo de Acordo e qualquer documento que o sistema
+mande para a ZapSign devem poder ser baixados **num PDF só**, já com os
+comprovantes e a validação da assinatura digital — "a mesma coisa" que a
+Carta-Convite com o comprovante da AR Online. Regra em
+`src/lib/comprovantes-da-assinatura.ts`.
+
+Logo depois de arquivar o assinado, o retorno da ZapSign faz três coisas:
+
+1. **Histórico.** Baixa o relatório de atividades da ZapSign
+   (`GET /docs/signer-log/{token}?download_pdf=true`) e arquiva como
+   `HISTORICO_ASSINATURA` (`<base>-historico-zapsign.pdf`).
+2. **Validação.** Manda o assinado ao validador da ZapSign
+   (`POST /validate-pdf-signature`) e guarda o resultado na operação
+   (`assinaturaValida`, `validacaoDetalhe` em JSON, `validadaEm`). A linha do
+   tempo registra "conferida: válida" ou, se o validador não confirmar, um
+   aviso em destaque. Só `isValid === true` conta como válida.
+3. **Documento único.** Gera a página "Validação de assinatura digital"
+   (timbrada, com o **mesmo código** do documento original, para o QR Code
+   continuar levando à verificação dele) e junta: assinado + histórico +
+   página de validação. Arquiva como `ASSINADO_COM_COMPROVANTES`
+   (`<base>-assinado-com-comprovantes.pdf`).
+
+Na página do procedimento, o bloco da assinatura arquivada mostra a etiqueta
+da validação e três links: **Baixar assinado + comprovantes**, **Baixar
+assinado original** e **Baixar histórico da ZapSign**.
+
+- **A assinatura digital vale no assinado original.** Ao juntar PDFs, a
+  assinatura do arquivo de dentro deixa de ser verificável no arquivo novo —
+  isso é do formato PDF, não do sistema. Por isso o original continua
+  arquivado e é ele que se apresenta se alguém questionar a assinatura. O
+  documento único é cópia de consulta, e a página de validação diz isso.
+- Se a ZapSign não entregar o histórico ou o validador estiver fora, nada se
+  perde: o assinado já está arquivado, a linha do tempo registra a falha e o
+  botão **Gerar assinado + comprovantes** refaz o que faltou (sem repetir o
+  que já foi feito). Aviso repetido do webhook não duplica nada.
+- Vale só para documentos que **o sistema** enviou para assinatura. Um
+  contrato que a câmara sobe direto no painel da ZapSign não passa por aqui.
+- Assinaturas da D4Sign não ganham comprovantes: a D4Sign está de saída.
+
 ### Reenvio do que ficou pendente na D4Sign
 
 Decisão do escritório (24/11/2026): tudo o que estiver pendente na D4Sign é

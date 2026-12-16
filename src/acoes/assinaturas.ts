@@ -3,6 +3,10 @@ import { revalidatePath } from "next/cache";
 import { ProvedorAssinatura, StatusAssinatura, TipoDocumento, TipoEvento } from "@prisma/client";
 import { z } from "zod";
 import { registrarAuditoria } from "@/lib/auditoria";
+import {
+  explicarFalhaDosComprovantes,
+  gerarComprovantesDaAssinatura,
+} from "@/lib/comprovantes-da-assinatura";
 import { ANCORA } from "@/lib/ancoras-de-assinatura";
 import {
   assinaturaDigitalAtiva as d4signConfigurada,
@@ -382,4 +386,47 @@ export async function reenviarPelaZapSign(
     };
   }
   return { aviso: "Reenviado pela ZapSign. Os signatários receberam o convite novo por e-mail." };
+}
+
+/**
+ * Gera de novo o que faltou dos comprovantes da assinatura (pedido do cliente
+ * em 12/2026): o histórico da ZapSign, a validação da assinatura digital e o
+ * PDF único. O normal é tudo sair sozinho quando o assinado chega; o botão
+ * cobre a falha no meio do caminho e os documentos assinados antes disso.
+ */
+export async function gerarComprovantesDaAssinaturaDoDocumento(
+  _anterior: EstadoDeFormulario,
+  entrada: FormData
+): Promise<EstadoDeFormulario> {
+  const usuario = await exigirEquipe();
+
+  const analise = pedido.safeParse({ documentoId: entrada.get("documentoId") });
+  if (!analise.success) {
+    return { erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+
+  try {
+    if (!zapsign.zapsignAtiva()) {
+      throw new ErroDeNegocio("A integração com a ZapSign não está configurada neste ambiente.");
+    }
+    const documento = await db.documento.findUnique({
+      where: { id: analise.data.documentoId },
+      select: { atoId: true, emAssinatura: { select: { id: true } } },
+    });
+    if (!documento?.emAssinatura) throw new ErroDeNegocio("Este documento não foi para assinatura eletrônica.");
+    await exigirAcessoAoAto(documento.atoId, db);
+
+    const resultado = await gerarComprovantesDaAssinatura(documento.emAssinatura.id, usuario.id);
+    revalidatePath(`/atos/${documento.atoId}`);
+    return {
+      aviso:
+        resultado === "gerado"
+          ? "Pronto: assinado, histórico da ZapSign e validação num PDF só."
+          : "Os comprovantes desta assinatura já estavam gerados.",
+    };
+  } catch (erro) {
+    if (erro instanceof ErroDeNegocio) return { erro: erro.message };
+    console.error("[assinatura] falha ao gerar os comprovantes", erro);
+    return { erro: explicarFalhaDosComprovantes(erro) };
+  }
 }

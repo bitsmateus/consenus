@@ -195,3 +195,14 @@ Dois pontos ainda dependem do cliente, não de desenvolvimento:
 - **ampliar o limite de requisições da D4Sign**, hoje em 10 por hora — cerca de
   um procedimento por hora, o que trava o uso real;
 - **integração com o AR Digital**, à espera de identificar o fornecedor atual.
+
+**Assinado com comprovantes e gravação da sessão (16/12/2026).** A pedido do
+cliente, fora do contrato:
+- documento enviado pelo sistema à ZapSign volta também como **um PDF só**:
+  assinado + histórico da ZapSign + página de validação da assinatura digital
+  (`docs/12`, "Assinado com os comprovantes");
+- a **gravação, a conversa e a transcrição** da sessão no Zoom chegam sozinhas
+  ao procedimento, visíveis só para a equipe (`docs/15-gravacao-da-sessao.md`).
+  Depende de o cliente configurar o webhook e o escopo no app do Zoom;
+- a mensagem da sala de espera do Zoom **não** foi feita: é configuração da
+  conta do cliente; ele recebeu o passo a passo.

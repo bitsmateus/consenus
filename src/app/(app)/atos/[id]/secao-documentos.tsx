@@ -25,6 +25,11 @@ export const ROTULO_TIPO: Record<TipoDocumento, string> = {
   COMPROVANTE_ENTREGA: "Comprovante de entrega",
   CARTA_COM_COMPROVANTE: "Carta-Convite com comprovante de entrega",
   DOCUMENTO_ASSINADO: "Documento assinado",
+  HISTORICO_ASSINATURA: "Histórico da assinatura (ZapSign)",
+  ASSINADO_COM_COMPROVANTES: "Assinado com comprovantes",
+  GRAVACAO_SESSAO: "Gravação da sessão",
+  CONVERSA_SESSAO: "Conversa da sessão (chat)",
+  TRANSCRICAO_SESSAO: "Transcrição da sessão",
   OUTRO: "Outro",
 };
 
